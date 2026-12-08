@@ -34,6 +34,36 @@ const MEGAMEETUP_OPTIONS = ['NYC Megameetup Day Events', 'NYC Megameetup Overnig
 // Answers to the on-behalf question that mean "nobody else".
 const NOT_ON_BEHALF = /^(n\/?a|no|none|nope|-+|\.|me|myself|self|just me)$/i;
 
+/** Run once: backfill existing responses and install the submit trigger. */
+function install() {
+  const form = FormApp.getActiveForm();
+  ScriptApp.getProjectTriggers()
+    .filter((t) => t.getHandlerFunction() === 'onRegistrationSubmit')
+    .forEach((t) => ScriptApp.deleteTrigger(t));
+  ScriptApp.newTrigger('onRegistrationSubmit').forForm(form).onFormSubmit().create();
+  backfill();
+}
+
+/** Trigger handler for each new or edited form response. */
+function onRegistrationSubmit(e) {
+  const guest = guestFromResponse(e.response);
+  if (guest) upsertGuests([guest]);
+}
+
+/** Copies every existing response into Guests. Safe to re-run. */
+function backfill() {
+  const byKey = new Map();
+  FormApp.getActiveForm().getResponses().forEach((response) => {
+    const guest = guestFromResponse(response);
+    if (!guest) return;
+    // Later responses from the same person win.
+    byKey.set((guest.Email || guest.Name).toLowerCase(), guest);
+  });
+  const guests = Array.from(byKey.values());
+  upsertGuests(guests);
+  Logger.log('Synced %s guests to Airtable.', guests.length);
+}
+
 function guestFromResponse(response) {
   const answers = {};
   response.getItemResponses().forEach((r) => {
