@@ -13,8 +13,9 @@
  *     sets up a trigger so each new (or edited) response is copied automatically.
  *
  * Only people registering for megameetup day events or an overnight room are
- * added (see MEGAMEETUP_OPTIONS). Guests are matched by email, or by name for
- * people registered on someone else's behalf, so re-running `backfill` or
+ * added (see MEGAMEETUP_OPTIONS), along with anyone named in the "on behalf of
+ * someone else" question. Guests are matched by email, or by name for people
+ * named in that question, so re-running `backfill` or
  * editing a response updates the existing record instead of creating a
  * duplicate. Removing a form response does not remove the guest from Airtable.
  */
@@ -47,8 +48,7 @@ function install() {
 
 /** Trigger handler for each new or edited form response. */
 function onRegistrationSubmit(e) {
-  const guest = guestFromResponse(e.response);
-  if (guest) upsertGuests([guest]);
+  upsertGuests(guestsFromResponse(e.response));
 }
 
 /** Troubleshooting: logs each question's exact title and the first response's answers. */
@@ -69,10 +69,10 @@ function listQuestions() {
 function backfill() {
   const byKey = new Map();
   FormApp.getActiveForm().getResponses().forEach((response) => {
-    const guest = guestFromResponse(response);
-    if (!guest) return;
-    // Later responses from the same person win.
-    byKey.set((guest.Email || guest.Name).toLowerCase(), guest);
+    guestsFromResponse(response).forEach((guest) => {
+      // Later responses from the same person win.
+      byKey.set(guest.Email || 'name:' + normalize(guest.Name), guest);
+    });
   });
   const guests = Array.from(byKey.values());
   upsertGuests(guests);
@@ -91,7 +91,8 @@ function normalize(text) {
     .trim();
 }
 
-function guestFromResponse(response) {
+/** Returns the guests a response registers: the respondent and any plus-one. */
+function guestsFromResponse(response) {
   const answers = {};
   response.getItemResponses().forEach((r) => {
     answers[normalize(r.getItem().getTitle())] = r.getResponse();
@@ -100,32 +101,46 @@ function guestFromResponse(response) {
 
   if (MEGAMEETUP_OPTIONS.length) {
     const chosen = [].concat(answer(REGISTERING_FOR_QUESTION) || []).map(normalize);
-    if (!chosen.some((c) => MEGAMEETUP_OPTIONS.map(normalize).includes(c))) return null;
+    if (!chosen.some((c) => MEGAMEETUP_OPTIONS.map(normalize).includes(c))) return [];
   }
 
-  const onBehalf = String(answer(ON_BEHALF_QUESTION) || '').trim();
-  if (onBehalf && !NOT_ON_BEHALF.test(onBehalf)) {
-    // The attendee is someone else; the email belongs to whoever filled in the
-    // form, so it isn't stored (that would merge the two people's records).
-    return { Name: onBehalf };
-  }
-
+  const guests = [];
   const name = String(answer(NAME_QUESTION) || '').trim();
   const email = String(response.getRespondentEmail() || '').trim().toLowerCase();
-  if (!name) {
+  if (name) {
+    const guest = { Name: name };
+    if (email) guest.Email = email;
+    guests.push(guest);
+  } else {
+    // The schedule only lists guests that have a name.
     Logger.log('Skipped a response with no name (%s).', email || 'no email');
-    return null; // The schedule only lists guests that have a name.
   }
-  const guest = { Name: name };
-  if (email) guest.Email = email;
-  return guest;
+
+  // People use this question both for registering someone else and for
+  // plus-ones, so whoever filled in the form is added too (above). The other
+  // person gets no email: it belongs to the registrant, and storing it would
+  // merge the two records.
+  const onBehalf = String(answer(ON_BEHALF_QUESTION) || '').trim();
+  if (onBehalf && !NOT_ON_BEHALF.test(onBehalf) && normalize(onBehalf) !== normalize(name)) {
+    guests.push({ Name: onBehalf });
+  }
+  return guests;
 }
 
 function upsertGuests(guests) {
   const withEmail = guests.filter((g) => g.Email);
   const withoutEmail = guests.filter((g) => !g.Email);
   upsertBatches(withEmail, ['Email']);
-  upsertBatches(withoutEmail, ['Name']);
+  // Name-only guests (plus-ones) go one at a time: a name shared by several
+  // existing guests makes Airtable reject the upsert, and that shouldn't stop
+  // everyone else from syncing.
+  withoutEmail.forEach((guest) => {
+    try {
+      upsertBatches([guest], ['Name']);
+    } catch (err) {
+      Logger.log('Could not add "%s": %s', guest.Name, err.message);
+    }
+  });
 }
 
 function upsertBatches(guests, mergeOn) {
