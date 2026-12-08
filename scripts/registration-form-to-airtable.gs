@@ -12,91 +12,55 @@
  *     permissions prompt. This copies every existing response into Guests and
  *     sets up a trigger so each new (or edited) response is copied automatically.
  *
- * Guests are matched by email (or by name when a response has no email), so
- * re-running `backfill` or editing a response updates the existing record
- * instead of creating a duplicate. Removing a form response does not remove
- * the guest from Airtable.
+ * Only people registering for megameetup day events or an overnight room are
+ * added (see MEGAMEETUP_OPTIONS). Guests are matched by email, or by name for
+ * people registered on someone else's behalf, so re-running `backfill` or
+ * editing a response updates the existing record instead of creating a
+ * duplicate. Removing a form response does not remove the guest from Airtable.
  */
 
 const AIRTABLE_BASE_ID = 'appnUhmGRDs5DBARP';
 const GUESTS_TABLE = 'Guests';
 
-// Exact question titles on the form. Leave blank to detect them automatically:
-// the name question is the one titled like "Name", "Full name" or "Your name…"
-// (else the first other question mentioning "name", ignoring ones about
-// plus-ones, emergency contacts, etc.); the email question is the first
-// mentioning "email". If the form collects respondent emails automatically,
-// that address is used when there is no email question.
-const NAME_QUESTION = '';
-const EMAIL_QUESTION = '';
+// Question titles on the "ECRM Registration 2026" form. Respondent emails are
+// collected by the form itself (Settings > Responses > Collect email addresses).
+const NAME_QUESTION = 'Name';
+const ON_BEHALF_QUESTION = "If you're registering on behalf of someone else, what's their name?";
+const REGISTERING_FOR_QUESTION = 'Which of the following are you registering for?';
+// Only people registering for one of these get added (Solstice-only attendees
+// can't host or RSVP to megameetup sessions). Set to [] to add everyone.
+const MEGAMEETUP_OPTIONS = ['NYC Megameetup Day Events', 'NYC Megameetup Overnight Room'];
 
-/** Run once: backfill existing responses and install the submit trigger. */
-function install() {
-  const form = FormApp.getActiveForm();
-  ScriptApp.getProjectTriggers()
-    .filter((t) => t.getHandlerFunction() === 'onRegistrationSubmit')
-    .forEach((t) => ScriptApp.deleteTrigger(t));
-  ScriptApp.newTrigger('onRegistrationSubmit').forForm(form).onFormSubmit().create();
-  backfill();
-}
-
-/** Trigger handler for each new or edited form response. */
-function onRegistrationSubmit(e) {
-  const guest = guestFromResponse(e.response);
-  if (guest) upsertGuests([guest]);
-}
-
-/** Copies every existing response into Guests. Safe to re-run. */
-function backfill() {
-  const byKey = new Map();
-  FormApp.getActiveForm().getResponses().forEach((response) => {
-    const guest = guestFromResponse(response);
-    if (!guest) return;
-    // Later responses from the same person win.
-    byKey.set((guest.Email || guest.Name).toLowerCase(), guest);
-  });
-  const guests = Array.from(byKey.values());
-  upsertGuests(guests);
-  Logger.log('Synced %s guests to Airtable.', guests.length);
-}
+// Answers to the on-behalf question that mean "nobody else".
+const NOT_ON_BEHALF = /^(n\/?a|no|none|nope|-+|\.|me|myself|self|just me)$/i;
 
 function guestFromResponse(response) {
-  let name = '';
-  let email = response.getRespondentEmail ? response.getRespondentEmail() : '';
-  const items = response.getItemResponses();
-  const titles = items.map((r) => r.getItem().getTitle().trim());
+  const answers = {};
+  response.getItemResponses().forEach((r) => {
+    answers[r.getItem().getTitle().trim()] = r.getResponse();
+  });
 
-  const nameIdx = NAME_QUESTION
-    ? titles.indexOf(NAME_QUESTION)
-    : firstIndex(
-        titles,
-        [
-          /^(full |your |your full |first and last )?name\s*(\(.*\))?\s*[:?*]?$/i, // "Name", "Full name (for badge)"
-          /^(full |your |your full |first and last )name\b/i, // "Your name, as it should appear…"
-          /name/i,
-        ],
-        /e-?mail|plus|guest|emergency|contact|user ?name|child|kid|partner/i
-      );
-  const emailIdx = EMAIL_QUESTION
-    ? titles.indexOf(EMAIL_QUESTION)
-    : firstIndex(titles, [/e-?mail/i]);
+  if (MEGAMEETUP_OPTIONS.length) {
+    const chosen = [].concat(answers[REGISTERING_FOR_QUESTION] || []);
+    if (!chosen.some((c) => MEGAMEETUP_OPTIONS.includes(c))) return null;
+  }
 
-  if (nameIdx >= 0) name = String(items[nameIdx].getResponse() || '').trim();
-  if (emailIdx >= 0) email = String(items[emailIdx].getResponse() || '').trim() || email;
-  email = (email || '').trim().toLowerCase();
+  const onBehalf = String(answers[ON_BEHALF_QUESTION] || '').trim();
+  if (onBehalf && !NOT_ON_BEHALF.test(onBehalf)) {
+    // The attendee is someone else; the email belongs to whoever filled in the
+    // form, so it isn't stored (that would merge the two people's records).
+    return { Name: onBehalf };
+  }
 
-  if (!name) return null; // The schedule only lists guests that have a name.
+  const name = String(answers[NAME_QUESTION] || '').trim();
+  const email = String(response.getRespondentEmail() || '').trim().toLowerCase();
+  if (!name) {
+    Logger.log('Skipped a response with no name (%s).', email || 'no email');
+    return null; // The schedule only lists guests that have a name.
+  }
   const guest = { Name: name };
   if (email) guest.Email = email;
   return guest;
-}
-
-function firstIndex(titles, patterns, exclude) {
-  for (const pattern of patterns) {
-    const i = titles.findIndex((t) => pattern.test(t) && !(exclude && exclude.test(t)));
-    if (i >= 0) return i;
-  }
-  return -1;
 }
 
 function upsertGuests(guests) {
