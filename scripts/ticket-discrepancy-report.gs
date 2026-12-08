@@ -50,12 +50,12 @@ function kindOfProduct(productName) {
 
 /** Fetches one page of orders and logs the raw response, to check the key and API. */
 function testShoprocket() {
-  const res = shoprocketGet_('/orders', { page: 1, limit: 2, mode: 'live' });
+  const res = shoprocketGet_('/orders', { page: 1, limit: 2, mode: 'live', from: ORDERS_SINCE });
   Logger.log('Worked with %s', res.url);
   Logger.log(JSON.stringify(res.body, null, 2).slice(0, 8000));
-  const first = (Array.isArray(res.body) ? res.body : field_(res.body, 'data', 'orders', 'items', 'results') || [])[0];
+  const first = (res.body.data || [])[0];
   if (first) {
-    const full = shoprocketGet_('/orders/' + encodeURIComponent(field_(first, 'id')), {});
+    const full = shoprocketGet_('/orders/' + encodeURIComponent(first.id), {});
     Logger.log('Single order from %s', full.url);
     Logger.log(JSON.stringify(full.body, null, 2).slice(0, 8000));
   }
@@ -110,17 +110,6 @@ function loadRegistrations_() {
 
 // ---------- Shoprocket ----------
 
-// Reads the first present field, accepting camelCase or snake_case names.
-function field_(obj, ...names) {
-  if (!obj) return undefined;
-  for (const name of names) {
-    const snake = name.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
-    if (obj[name] !== undefined && obj[name] !== null) return obj[name];
-    if (obj[snake] !== undefined && obj[snake] !== null) return obj[snake];
-  }
-  return undefined;
-}
-
 function loadPurchases_() {
   const orders = [];
   for (let page = 1; ; page++) {
@@ -128,40 +117,34 @@ function loadPurchases_() {
     const { body } = shoprocketGet_('/orders', {
       page, limit: PAGE_SIZE, from: ORDERS_SINCE, mode: 'live', sort: 'placedAt', dir: 'asc',
     });
-    const data = Array.isArray(body) ? body : field_(body, 'data', 'orders', 'items', 'results') || [];
+    const data = body.data || [];
     data.forEach((o) => orders.push(o));
-    const total = Number(field_(body, 'total') || field_(field_(body, 'meta', 'pagination') || {}, 'total'));
+    const total = Number(body.total); // counts every order matching the filters
     // A short page is the last one, whatever the response calls its pagination fields.
     if (data.length < PAGE_SIZE || (total && orders.length >= total) || page > 50) break;
   }
   // Also filter by date here, in case `from` means something else for orders.
   const since = new Date(ORDERS_SINCE).getTime();
   const recent = orders.filter((o) => {
-    const created = field_(o, 'createdAt', 'placedAt', 'created');
+    const created = o.placedAt || o.createdAt;
     return !created || new Date(created).getTime() >= since;
   });
 
   const byEmail = new Map();
   recent.forEach((summary) => {
-    // The list may leave out line items or the customer's name; fetch the full order if so.
+    if (summary.isTest || String(summary.status).toLowerCase() === 'cancelled') return;
+    // The list includes up to a few items per order as `itemsPreview`; fetch the
+    // full order only when the preview is missing or shorter than the order.
     let order = summary;
-    const hasItems = Array.isArray(field_(order, 'items', 'lineItems'));
-    const hasEmail = field_(field_(order, 'customer') || {}, 'email') || field_(order, 'customerEmail', 'email');
-    if (!hasItems || !hasEmail) {
-      const full = shoprocketGet_('/orders/' + encodeURIComponent(field_(summary, 'id')), {}).body;
-      order = field_(full, 'data', 'order') || full || summary;
+    let items = summary.itemsPreview;
+    if (!Array.isArray(items) || (summary.lineCount && items.length < summary.lineCount)) {
+      order = shoprocketGet_('/orders/' + encodeURIComponent(summary.id), {}).body.data || summary;
+      items = order.items || summary.itemsPreview || [];
     }
-    const customer = field_(order, 'customer') || {};
-    const email = String(
-      field_(customer, 'email') || field_(order, 'customerEmail', 'email') || field_(summary, 'customerEmail', 'email') || ''
-    )
-      .trim()
-      .toLowerCase();
-    const status = String(field_(order, 'paymentStatus') || field_(summary, 'paymentStatus') || '').toLowerCase();
-    const number = '#' + String(field_(order, 'orderNumber', 'number') || field_(summary, 'orderNumber', 'number') || field_(order, 'id')).replace(/^#/, '');
-    const name =
-      [field_(customer, 'firstName'), field_(customer, 'lastName')].filter(Boolean).join(' ') ||
-      field_(customer, 'name') || field_(order, 'customerName') || '';
+    const email = String(order.email || summary.email || '').trim().toLowerCase();
+    const status = String(order.paymentStatus || '').toLowerCase();
+    const number = '#' + String(order.orderNumber || order.id).replace(/^#/, '');
+    const name = String(order.customerName || '').trim();
 
     const key = email || 'no-email:' + number;
     const p = byEmail.get(key) || { email, names: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
@@ -169,10 +152,10 @@ function loadPurchases_() {
 
     const itemKinds = [];
     const orderCounts = { S: 0, D: 0, O: 0 };
-    (field_(order, 'items', 'lineItems') || []).forEach((item) => {
-      const productName = String(field_(item, 'productName', 'name', 'title') || field_(field_(item, 'product') || {}, 'name') || '');
+    items.forEach((item) => {
+      const productName = String(item.name || '');
       const kind = kindOfProduct(productName);
-      const qty = Number(field_(item, 'quantity', 'qty')) || 1;
+      const qty = Number(item.quantity) || 1;
       if (kind) {
         itemKinds.push(qty + kind);
         if (!['refunded', 'cancelled', 'failed'].includes(status)) {
