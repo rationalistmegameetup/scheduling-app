@@ -19,6 +19,12 @@
  *     replace the contents of its "Discrepancies" tab.
  *  4. Optional: run `installDailyReport` to refresh the report every morning.
  *
+ * The spreadsheet's "Behalf" tab records tickets bought for someone else: one row
+ * per person, with the email they registered with under "Bought for" and the
+ * email on the order under "Bought by". A buyer and everyone they bought for are
+ * compared as one party (their tickets against all their registrations). The same
+ * tab handles one person who registered and bought under two different emails.
+ *
  * People are matched by email: the form's collected email against the email on
  * each Shoprocket order.
  *
@@ -63,10 +69,11 @@ function testShoprocket() {
 
 /** Builds the report and writes it to the "Discrepancies" tab. */
 function runReport() {
+  const ss = reportSpreadsheet_();
   const registrations = loadRegistrations_();
   const purchases = loadPurchases_();
-  const rows = compare_(registrations, purchases);
-  writeReport_(rows);
+  const rows = compare_(registrations, purchases, loadBehalf_(ss));
+  writeReport_(ss, rows);
 }
 
 /** Refreshes the report every day around 7am in the script's time zone. */
@@ -207,63 +214,122 @@ function shoprocketGet_(path, params) {
 
 // ---------- Comparison ----------
 
-function compare_(registrations, purchases) {
+// Groups people into parties: each buyer together with everyone the Behalf tab
+// says they bought for (and anyone those people bought for, and so on). A party's
+// tickets are compared with its members' registrations as a whole.
+function parties_(registrations, purchases, behalf) {
+  const parent = new Map();
+  const find = (e) => {
+    if (!parent.has(e)) parent.set(e, e);
+    while (parent.get(e) !== e) e = parent.get(e);
+    return e;
+  };
+  const union = (a, b) => parent.set(find(a), find(b));
+  registrations.forEach((_, e) => find(e));
+  purchases.forEach((_, e) => find(e));
+  behalf.forEach(({ forEmail, byEmail }) => union(forEmail, byEmail));
+  const groups = new Map();
+  parent.forEach((_, e) => {
+    const root = find(e);
+    if (!groups.has(root)) groups.set(root, []);
+    groups.get(root).push(e);
+  });
+  return Array.from(groups.values());
+}
+
+function compare_(registrations, purchases, behalf) {
   const rows = [];
   const describe = (counts) =>
     ['S', 'D', 'O']
       .filter((k) => counts[k])
       .map((k) => (counts[k] > 1 ? counts[k] + ' × ' : '') + KIND_LABELS[k])
       .join(', ') || 'nothing';
-  const formKinds = (reg) =>
-    ['S', 'D', 'O'].filter((k) => reg.kinds.has(k)).map((k) => KIND_LABELS[k]).join(', ');
-  const add = (issue, reg, p, details) =>
-    rows.push([
-      issue,
-      reg ? reg.name : '',
-      p && p.names.size ? Array.from(p.names).join(' / ') : '',
-      (reg && reg.email) || (p && p.email) || '',
-      reg ? formKinds(reg) : '',
-      p ? describe(p.counts) : '',
-      p ? p.orders.map((o) => o.number).join(', ') : '',
-      details,
-    ]);
-
-  registrations.forEach((reg, email) => {
-    const p = purchases.get(email);
-    if (!p) {
-      const hint = possibleMatches_(reg.name, purchases, registrations);
-      add('Registered, no order under this email', reg, null, hint ? 'Possibly: ' + hint : '');
-      return;
-    }
-    ['S', 'D', 'O'].forEach((k) => {
-      if (reg.kinds.has(k) && !p.counts[k]) {
-        add('Registered for ' + KIND_LABELS[k] + ' but didn\'t buy it', reg, p, '');
-      } else if (!reg.kinds.has(k) && p.counts[k]) {
-        add('Bought ' + KIND_LABELS[k] + ' but didn\'t register for it', reg, p, '');
-      }
-    });
-    const party = reg.onBehalf ? 2 : 1;
-    const withoutDuplicates = countsWithoutDuplicates_(p);
-    ['S', 'D'].forEach((k) => {
-      if (withoutDuplicates[k] > party) {
-        add('More ' + KIND_LABELS[k] + ' tickets than registered people', reg, p,
-          p.counts[k] + ' tickets; ' + party + (party > 1 ? ' people (incl. ' + reg.onBehalf + ')' : ' person') +
-          ' on the form. The others may need to register.');
-      }
-    });
-    commonOrderIssues_(p).forEach((d) => add(d[0], reg, p, d[1]));
+  const formKinds = (regs) =>
+    regs
+      .map((r) => ['S', 'D', 'O'].filter((k) => r.kinds.has(k)).map((k) => KIND_LABELS[k]).join(', '))
+      .join(' | ');
+  const boughtFor = new Map(); // buyer email -> people they bought for
+  behalf.forEach(({ forEmail, byEmail }) => {
+    if (!boughtFor.has(byEmail)) boughtFor.set(byEmail, []);
+    boughtFor.get(byEmail).push(forEmail);
   });
 
-  purchases.forEach((p, key) => {
-    if (registrations.has(p.email)) return;
-    add(p.email ? 'Bought tickets, not registered' : 'Order has no email', null, p,
-      p.counts.O ? 'Has a room: no rooming preferences on file.' : '');
-    commonOrderIssues_(p).forEach((d) => add(d[0], null, p, d[1]));
+  parties_(registrations, purchases, behalf).forEach((emails) => {
+    const regs = emails.map((e) => registrations.get(e)).filter(Boolean);
+    const buys = emails.map((e) => purchases.get(e)).filter(Boolean);
+    const counts = { S: 0, D: 0, O: 0 };
+    const dedupedCounts = { S: 0, D: 0, O: 0 };
+    buys.forEach((p) => {
+      const d = countsWithoutDuplicates_(p);
+      ['S', 'D', 'O'].forEach((k) => {
+        counts[k] += p.counts[k];
+        dedupedCounts[k] += d[k];
+      });
+    });
+    const behalfNote = buys
+      .filter((p) => boughtFor.has(p.email))
+      .map((p) => {
+        const who = boughtFor.get(p.email).map((e) => (registrations.get(e) || {}).name || e);
+        return Array.from(p.names).join(' / ') + ' bought for ' + who.join(', ');
+      })
+      .join('; ');
+    const add = (issue, details, onlyBuy) => {
+      const shownBuys = onlyBuy ? [onlyBuy] : buys;
+      rows.push([
+        issue,
+        onlyBuy ? '' : regs.map((r) => r.name).join(' + '),
+        shownBuys.map((p) => Array.from(p.names).join(' / ')).join(' + '),
+        (onlyBuy ? [onlyBuy.email] : emails).filter(Boolean).join(', '),
+        onlyBuy ? '' : formKinds(regs),
+        describe(onlyBuy ? onlyBuy.counts : counts),
+        shownBuys.flatMap((p) => p.orders.map((o) => o.number)).join(', '),
+        [details, onlyBuy ? '' : behalfNote].filter(Boolean).join(' · '),
+      ]);
+    };
+
+    if (!regs.length) {
+      buys.forEach((p) => {
+        add(p.email ? 'Bought tickets, not registered' : 'Order has no email',
+          p.counts.O ? 'Has a room: no rooming preferences on file.' : '', p);
+      });
+    } else if (!buys.length) {
+      regs.forEach((reg) => {
+        const hint = possibleMatches_(reg.name, purchases, registrations);
+        rows.push([
+          'Registered, no order under this email', reg.name, '', reg.email, formKinds([reg]), '', '',
+          hint ? 'Possibly: ' + hint + ' (if so, add a row to the Behalf tab)' : '',
+        ]);
+      });
+      return;
+    } else {
+      // People expected per ticket kind: each registrant, plus anyone they named
+      // as registering on behalf of / bringing.
+      const people = (k) => regs.reduce((n, r) => n + (r.kinds.has(k) ? (r.onBehalf ? 2 : 1) : 0), 0);
+      const plusOnes = regs.filter((r) => r.onBehalf).map((r) => r.onBehalf);
+      ['S', 'D', 'O'].forEach((k) => {
+        const want = people(k);
+        const have = dedupedCounts[k];
+        if (want && !counts[k]) {
+          add('Registered for ' + KIND_LABELS[k] + ' but didn\'t buy it', want > 1 ? want + ' people registered' : '');
+        } else if (!want && counts[k]) {
+          add('Bought ' + KIND_LABELS[k] + ' but didn\'t register for it', '');
+        } else if (have < want) {
+          add('Fewer ' + KIND_LABELS[k] + ' tickets than registered people',
+            have + ' bought; ' + want + ' registered' + (plusOnes.length ? ' (incl. ' + plusOnes.join(', ') + ')' : '') + '.');
+        } else if (k !== 'O' && have > want) {
+          add('More ' + KIND_LABELS[k] + ' tickets than registered people',
+            have + ' tickets; ' + want + (want > 1 ? ' people' : ' person') + ' on the form' +
+            (plusOnes.length ? ' (incl. ' + plusOnes.join(', ') + ')' : '') +
+            '. The others may need to register, or be added to the Behalf tab.');
+        }
+      });
+    }
+    buys.forEach((p) => commonOrderIssues_(p).forEach((d) => add(d[0], d[1], regs.length ? null : p)));
   });
 
   const order = (issue) =>
     [
-      'Registered for', 'Bought Solstice', 'Bought Megameetup', 'Bought Overnight', 'Registered, no',
+      'Registered for', 'Bought Solstice', 'Bought Megameetup', 'Bought Overnight', 'Fewer ', 'Registered, no',
       'More ', 'Possible duplicate', 'Payment', 'Room without', 'Bought tickets', 'Order has',
     ].findIndex((prefix) => issue.startsWith(prefix));
   rows.sort((a, b) => order(a[0]) - order(b[0]) || String(a[1] || a[2]).localeCompare(String(b[1] || b[2])));
@@ -316,23 +382,45 @@ function possibleMatches_(name, purchases, registrations) {
   return hits.join('; ');
 }
 
-// ---------- Output ----------
+// ---------- Spreadsheet ----------
 
-function writeReport_(rows) {
+function reportSpreadsheet_() {
   const props = PropertiesService.getScriptProperties();
-  let ss;
   const id = props.getProperty('REPORT_SPREADSHEET_ID');
-  if (id) {
-    ss = SpreadsheetApp.openById(id);
-  } else {
-    ss = SpreadsheetApp.create(REPORT_SHEET_NAME);
-    props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
+  if (id) return SpreadsheetApp.openById(id);
+  const ss = SpreadsheetApp.create(REPORT_SHEET_NAME);
+  ss.getSheets()[0].setName('Discrepancies');
+  const behalf = ss.insertSheet('Behalf');
+  behalf.getRange(1, 1, 1, 2).setValues([['Bought for', 'Bought by']]).setFontWeight('bold');
+  props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
+  return ss;
+}
+
+// Reads the "Behalf" tab: one row per person whose tickets someone else bought,
+// with the email they registered with ("Bought for") and the email on the order
+// ("Bought by"). The same person registering and buying under two different
+// emails can be listed the same way.
+function loadBehalf_(ss) {
+  const sheet = ss.getSheetByName('Behalf');
+  if (!sheet || sheet.getLastRow() < 2) return [];
+  const values = sheet.getDataRange().getValues();
+  const header = values[0].map(normalize);
+  const forCol = header.findIndex((h) => h.includes('for'));
+  const byCol = header.findIndex((h) => h.includes('by'));
+  if (forCol < 0 || byCol < 0) {
+    throw new Error('The Behalf tab needs "Bought for" and "Bought by" columns in its first row.');
   }
-  let sheet = ss.getSheetByName('Discrepancies');
-  if (!sheet) {
-    sheet = ss.getSheets()[0];
-    sheet.setName('Discrepancies');
-  }
+  return values
+    .slice(1)
+    .map((row) => ({
+      forEmail: String(row[forCol] || '').trim().toLowerCase(),
+      byEmail: String(row[byCol] || '').trim().toLowerCase(),
+    }))
+    .filter((r) => r.forEmail && r.byEmail && r.forEmail !== r.byEmail);
+}
+
+function writeReport_(ss, rows) {
+  const sheet = ss.getSheetByName('Discrepancies') || ss.insertSheet('Discrepancies', 0);
   sheet.clearContents();
   const header = ['Issue', 'Name on form', 'Name on order', 'Email', 'Registered for', 'Bought (paid)', 'Orders', 'Details'];
   const stamp = 'Updated ' + Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd HH:mm z') + ' · ' + rows.length + ' issues';
