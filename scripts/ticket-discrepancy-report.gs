@@ -295,7 +295,7 @@ function commonOrderIssues_(p) {
   });
   if (p.unpaid.length) out.push(['Payment not complete', p.unpaid.join(', ')]);
   if (p.counts.O && !p.counts.D) {
-    out.push(['Room without a megameetup day ticket', 'Check whether the room includes entry.']);
+    out.push(['Room without a megameetup day ticket', 'Needs a megameetup ticket too: a room doesn\'t include admission.']);
   }
   return out;
 }
