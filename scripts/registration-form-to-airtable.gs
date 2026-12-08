@@ -24,7 +24,8 @@ const GUESTS_TABLE = 'Guests';
 
 // Question titles on the "ECRM Registration 2026" form. Respondent emails are
 // collected by the form itself (Settings > Responses > Collect email addresses).
-const NAME_QUESTION = 'Name';
+// The form's name question has its explanation as a second line of the title.
+const NAME_QUESTION = 'Name\nThe one you want on your name tag and to be addressed by.';
 const ON_BEHALF_QUESTION = "If you're registering on behalf of someone else, what's their name?";
 const REGISTERING_FOR_QUESTION = 'Which of the following are you registering for?';
 // Only people registering for one of these get added (Solstice-only attendees
