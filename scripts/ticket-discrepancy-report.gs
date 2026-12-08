@@ -24,7 +24,7 @@
  */
 
 const SHOPROCKET_STORE_ID = 'str_034tbghKJjbJnLUhnsXLFg';
-const SHOPROCKET_API = 'https://api.shoprocket.io/v3/private';
+const SHOPROCKET_API = 'https://api.shoprocket.io/v3';
 // Only orders placed on or after this date are compared (this year's event).
 const ORDERS_SINCE = '2026-09-01T00:00:00Z';
 const REPORT_SHEET_NAME = 'ECRM ticket discrepancies';
@@ -46,9 +46,15 @@ function kindOfProduct(productName) {
 
 /** Fetches one page of orders and logs the raw response, to check the key and API. */
 function testShoprocket() {
-  const res = shoprocketGet_('/orders', { page: 1, perPage: 2 });
+  const res = shoprocketGet_('/orders', { page: 1, perPage: 2, per_page: 2 });
   Logger.log('Worked with %s', res.url);
   Logger.log(JSON.stringify(res.body, null, 2).slice(0, 8000));
+  const first = (Array.isArray(res.body) ? res.body : field_(res.body, 'data', 'orders') || [])[0];
+  if (first) {
+    const full = shoprocketGet_('/orders/' + encodeURIComponent(field_(first, 'id')), {});
+    Logger.log('Single order from %s', full.url);
+    Logger.log(JSON.stringify(full.body, null, 2).slice(0, 8000));
+  }
 }
 
 /** Builds the report and writes it to the "Discrepancies" tab. */
@@ -100,30 +106,56 @@ function loadRegistrations_() {
 
 // ---------- Shoprocket ----------
 
+// Reads the first present field, accepting camelCase or snake_case names.
+function field_(obj, ...names) {
+  if (!obj) return undefined;
+  for (const name of names) {
+    const snake = name.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase());
+    if (obj[name] !== undefined && obj[name] !== null) return obj[name];
+    if (obj[snake] !== undefined && obj[snake] !== null) return obj[snake];
+  }
+  return undefined;
+}
+
 function loadPurchases_() {
   const orders = [];
   for (let page = 1; ; page++) {
-    const { body } = shoprocketGet_('/orders', { page, perPage: 100, createdAfter: ORDERS_SINCE });
-    const data = body.data || [];
+    const { body } = shoprocketGet_('/orders', { page, perPage: 100, per_page: 100, createdAfter: ORDERS_SINCE });
+    const data = Array.isArray(body) ? body : field_(body, 'data', 'orders') || [];
     data.forEach((o) => orders.push(o));
-    const meta = body.meta || {};
-    if (!data.length || !meta.lastPage || page >= meta.lastPage) break;
+    const meta = field_(body, 'meta', 'pagination') || {};
+    const lastPage = field_(meta, 'lastPage', 'totalPages');
+    const hasNext = lastPage ? page < lastPage : Boolean(field_(field_(body, 'links') || {}, 'next'));
+    if (!data.length || !hasNext) break;
   }
+  // createdAfter may not be supported by this endpoint, so filter here too.
+  const since = new Date(ORDERS_SINCE).getTime();
+  const recent = orders.filter((o) => {
+    const created = field_(o, 'createdAt', 'placedAt', 'created');
+    return !created || new Date(created).getTime() >= since;
+  });
 
   const byEmail = new Map();
-  orders.forEach((summary) => {
+  recent.forEach((summary) => {
     // The list may leave out line items or the customer's name; fetch the full order if so.
     let order = summary;
-    if (!Array.isArray(order.items) || !(order.customer && order.customer.email)) {
-      order = shoprocketGet_('/orders/' + encodeURIComponent(summary.id), {}).body.data || summary;
+    const hasItems = Array.isArray(field_(order, 'items', 'lineItems'));
+    const hasEmail = field_(field_(order, 'customer') || {}, 'email') || field_(order, 'customerEmail', 'email');
+    if (!hasItems || !hasEmail) {
+      const full = shoprocketGet_('/orders/' + encodeURIComponent(field_(summary, 'id')), {}).body;
+      order = field_(full, 'data', 'order') || full || summary;
     }
-    const customer = order.customer || {};
-    const email = String(customer.email || order.customerEmail || summary.customerEmail || '')
+    const customer = field_(order, 'customer') || {};
+    const email = String(
+      field_(customer, 'email') || field_(order, 'customerEmail', 'email') || field_(summary, 'customerEmail', 'email') || ''
+    )
       .trim()
       .toLowerCase();
-    const status = String(order.paymentStatus || summary.paymentStatus || '').toLowerCase();
-    const number = '#' + (order.orderNumber || summary.orderNumber || order.id);
-    const name = [customer.firstName, customer.lastName].filter(Boolean).join(' ');
+    const status = String(field_(order, 'paymentStatus') || field_(summary, 'paymentStatus') || '').toLowerCase();
+    const number = '#' + String(field_(order, 'orderNumber', 'number') || field_(summary, 'orderNumber', 'number') || field_(order, 'id')).replace(/^#/, '');
+    const name =
+      [field_(customer, 'firstName'), field_(customer, 'lastName')].filter(Boolean).join(' ') ||
+      field_(customer, 'name') || field_(order, 'customerName') || '';
 
     const key = email || 'no-email:' + number;
     const p = byEmail.get(key) || { email, names: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
@@ -131,9 +163,10 @@ function loadPurchases_() {
 
     const itemKinds = [];
     const orderCounts = { S: 0, D: 0, O: 0 };
-    (order.items || []).forEach((item) => {
-      const kind = kindOfProduct(item.productName || item.name || '');
-      const qty = Number(item.quantity) || 1;
+    (field_(order, 'items', 'lineItems') || []).forEach((item) => {
+      const productName = String(field_(item, 'productName', 'name', 'title') || field_(field_(item, 'product') || {}, 'name') || '');
+      const kind = kindOfProduct(productName);
+      const qty = Number(field_(item, 'quantity', 'qty')) || 1;
       if (kind) {
         itemKinds.push(qty + kind);
         if (!['refunded', 'cancelled', 'failed'].includes(status)) {
@@ -141,7 +174,7 @@ function loadPurchases_() {
           orderCounts[kind] += qty;
         }
       } else {
-        p.other.push(item.productName || item.name);
+        p.other.push(productName);
       }
     });
     p.orders.push({ number, status, counts: orderCounts, signature: itemKinds.sort().join(',') });
@@ -157,8 +190,13 @@ function shoprocketGet_(path, params) {
   const query = Object.keys(params)
     .map((k) => encodeURIComponent(k) + '=' + encodeURIComponent(params[k]))
     .join('&');
-  // Shoprocket's docs show both a store-scoped and an unscoped private path; try both.
-  const bases = [SHOPROCKET_API + '/stores/' + SHOPROCKET_STORE_ID, SHOPROCKET_API];
+  // The working path is /v3/stores/{store}/...; Shoprocket's docs instead show
+  // /v3/private/... paths, which are kept as fallbacks in case that changes.
+  const bases = [
+    SHOPROCKET_API + '/stores/' + SHOPROCKET_STORE_ID,
+    SHOPROCKET_API + '/private/stores/' + SHOPROCKET_STORE_ID,
+    SHOPROCKET_API + '/private',
+  ];
   const errors = [];
   for (const base of bases) {
     const url = base + path + (query ? '?' + query : '');
