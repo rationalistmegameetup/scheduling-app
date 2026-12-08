@@ -50,6 +50,20 @@ function onRegistrationSubmit(e) {
   if (guest) upsertGuests([guest]);
 }
 
+/** Troubleshooting: logs each question's exact title and the first response's answers. */
+function listQuestions() {
+  const form = FormApp.getActiveForm();
+  form.getItems().forEach((item) => {
+    Logger.log('%s %s -> "%s"', item.getType(), JSON.stringify(item.getTitle()), normalize(item.getTitle()));
+  });
+  const first = form.getResponses()[0];
+  if (first) {
+    first.getItemResponses().forEach((r) => {
+      Logger.log('answered %s', JSON.stringify(r.getItem().getTitle()));
+    });
+  }
+}
+
 /** Copies every existing response into Guests. Safe to re-run. */
 function backfill() {
   const byKey = new Map();
@@ -64,25 +78,38 @@ function backfill() {
   Logger.log('Synced %s guests to Airtable.', guests.length);
 }
 
+// Compares question titles and choices ignoring case, punctuation, extra or
+// invisible whitespace and zero-width characters, so small differences in how
+// a title was typed don't break the matching.
+function normalize(text) {
+  return String(text || '')
+    .normalize('NFKC')
+    .replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
 function guestFromResponse(response) {
   const answers = {};
   response.getItemResponses().forEach((r) => {
-    answers[r.getItem().getTitle().trim()] = r.getResponse();
+    answers[normalize(r.getItem().getTitle())] = r.getResponse();
   });
+  const answer = (title) => answers[normalize(title)];
 
   if (MEGAMEETUP_OPTIONS.length) {
-    const chosen = [].concat(answers[REGISTERING_FOR_QUESTION] || []);
-    if (!chosen.some((c) => MEGAMEETUP_OPTIONS.includes(c))) return null;
+    const chosen = [].concat(answer(REGISTERING_FOR_QUESTION) || []).map(normalize);
+    if (!chosen.some((c) => MEGAMEETUP_OPTIONS.map(normalize).includes(c))) return null;
   }
 
-  const onBehalf = String(answers[ON_BEHALF_QUESTION] || '').trim();
+  const onBehalf = String(answer(ON_BEHALF_QUESTION) || '').trim();
   if (onBehalf && !NOT_ON_BEHALF.test(onBehalf)) {
     // The attendee is someone else; the email belongs to whoever filled in the
     // form, so it isn't stored (that would merge the two people's records).
     return { Name: onBehalf };
   }
 
-  const name = String(answers[NAME_QUESTION] || '').trim();
+  const name = String(answer(NAME_QUESTION) || '').trim();
   const email = String(response.getRespondentEmail() || '').trim().toLowerCase();
   if (!name) {
     Logger.log('Skipped a response with no name (%s).', email || 'no email');
