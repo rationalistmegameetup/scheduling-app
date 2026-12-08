@@ -1,0 +1,20 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "ecrm-schedule",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2025-09-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "vars": {
+    "AIRTABLE_BASE_ID": "appnUhmGRDs5DBARP"
+  },
+  // AIRTABLE_API_KEY is a secret: set it with `npx wrangler secret put AIRTABLE_API_KEY`
+  // or in the Cloudflare dashboard (Worker > Settings > Variables and Secrets).
+  "workers_dev": true,
+  // Custom domain schedule.rationalistmegameetup.com is attached in the Cloudflare
+  // dashboard (Worker > Settings > Domains & Routes).
+  "observability": { "enabled": true }
+}

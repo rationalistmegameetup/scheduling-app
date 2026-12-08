@@ -1,23 +1,23 @@
 import type { Metadata } from "next";
-import { Inter, Montserrat, Roboto } from "next/font/google";
+// Fonts are self-hosted from npm (@fontsource) instead of next/font/google,
+// so builds don't depend on reaching Google Fonts. CSS variables are set in globals.css.
+import "@fontsource/roboto/latin-100.css";
+import "@fontsource/roboto/latin-300.css";
+import "@fontsource/roboto/latin-400.css";
+import "@fontsource/roboto/latin-500.css";
+import "@fontsource/roboto/latin-700.css";
+import "@fontsource/roboto/latin-900.css";
+import "@fontsource/montserrat/latin-400.css";
+import "@fontsource/montserrat/latin-500.css";
+import "@fontsource/montserrat/latin-600.css";
+import "@fontsource/montserrat/latin-700.css";
 import "./globals.css";
 import NavBar from "./nav-bar";
 import { Context } from "./context";
 import clsx from "clsx";
 import { CONSTS } from "@/utils/constants";
 
-const inter = Inter({ subsets: ["latin"] });
-const roboto = Roboto({
-  subsets: ["latin"],
-  variable: "--font-roboto",
-  weight: ["100", "300", "400", "500", "700", "900"],
-});
-const monteserrat = Montserrat({
-  subsets: ["latin"],
-  variable: "--font-monteserrat",
-});
-
-const fontVars = [roboto.variable, monteserrat.variable].join(" ");
+const fontVars = "";
 
 export const metadata: Metadata = {
   title: CONSTS.TITLE,

@@ -63,29 +63,47 @@ export async function POST(req: Request) {
   if (CONSTS.MULTIPLE_EVENTS && day["Event"]) {
     session.Event = [day["Event"][0]];
   }
-  console.log(session);
-  const existingSessions = await getSessions();
-  const sessionValid = validateSession(session, existingSessions);
-  if (sessionValid) {
-    await base("Sessions").create(
-      [
-        {
-          fields: session,
-        },
-      ],
-      function (err: string, records: any) {
-        if (err) {
-          console.error(err);
-          return Response.error();
-        }
-        records.forEach(function (record: any) {
-          console.log(record.getId());
-        });
-      }
-    );
+  console.log("Creating session:", session);
+
+  try {
+    const existingSessions = await getSessions();
+    const sessionValid = validateSession(session, existingSessions);
+
+    if (!sessionValid) {
+      console.error("Session validation failed for:", session);
+      console.error("Existing sessions at location:", existingSessions.filter(s => s["Location"][0] === session["Location"][0]));
+      return new Response(
+        JSON.stringify({
+          error: "Session validation failed",
+          details: {
+            hasTitle: !!session["Title"],
+            hasLocation: !!session["Location"][0],
+            hasHosts: !!session["Hosts"][0],
+            startBeforeEnd: new Date(session["Start time"]) < new Date(session["End time"]),
+            startAfterNow: new Date(session["Start time"]) > new Date()
+          }
+        }),
+        { status: 400 }
+      );
+    }
+
+    const records = await base("Sessions").create([
+      {
+        fields: session,
+      },
+    ]);
+
+    console.log("Session created successfully:", records.map((r: any) => r.getId()));
     return Response.json({ success: true });
-  } else {
-    return Response.error();
+  } catch (err) {
+    console.error("Error creating session:", err);
+    return new Response(
+      JSON.stringify({
+        error: "Failed to create session",
+        message: err instanceof Error ? err.message : String(err)
+      }),
+      { status: 500 }
+    );
   }
 }
 

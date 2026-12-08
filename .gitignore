@@ -16,6 +16,11 @@
 # production
 /build
 
+# cloudflare / opennext
+/.open-next/
+/.wrangler/
+.dev.vars
+
 # misc
 .DS_Store
 *.pem
@@ -34,5 +39,3 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
-
-package-lock.json

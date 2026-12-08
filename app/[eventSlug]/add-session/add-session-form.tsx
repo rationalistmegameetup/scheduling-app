@@ -277,12 +277,12 @@ export function SelectHosts(props: {
   const { guests, hosts, setHosts } = props;
   const [query, setQuery] = useState("");
   const filteredGuests = guests
+    .filter((guest) => guest["Name"]) // Filter out guests without names
     .filter((guest) =>
       guest["Name"].toLowerCase().includes(query.toLowerCase())
     )
     .filter((guest) => guest["Name"].trim().length > 0)
-    .sort((a, b) => a["Name"].localeCompare(b["Name"]))
-    .slice(0, 20);
+    .sort((a, b) => a["Name"].localeCompare(b["Name"]));
   return (
     <div className="w-full">
       <Combobox

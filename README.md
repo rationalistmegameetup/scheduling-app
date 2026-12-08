@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`](https://github.com/vercel/next.js/tree/canary/packages/create-next-app).
+# ECRM Schedule
 
-## Getting Started
+Schedule app for the East Coast Rationalist Megameetup, live at
+https://schedule.rationalistmegameetup.com.
 
-First, run the development server:
+It is a Next.js 14 app whose data (events, days, locations, sessions, guests, RSVPs)
+lives in the Airtable base `appnUhmGRDs5DBARP`. It runs on Cloudflare Workers via
+[OpenNext](https://opennext.js.org/cloudflare).
+
+## Configuration
+
+| Name | Kind | Where |
+| --- | --- | --- |
+| `AIRTABLE_BASE_ID` | plain variable | `wrangler.jsonc` (`vars`) |
+| `AIRTABLE_API_KEY` | secret (Airtable personal access token with `data.records:read` and `data.records:write` on the base) | Cloudflare dashboard → Workers & Pages → `ecrm-schedule` → Settings → Variables and Secrets, or `npx wrangler secret put AIRTABLE_API_KEY` |
+
+Event-specific text (title, description, time zone, year) is in `utils/constants.ts`.
+
+## Development
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm install
+# create .dev.vars with AIRTABLE_API_KEY=... and AIRTABLE_BASE_ID=appnUhmGRDs5DBARP
+npm run dev        # Next.js dev server on http://localhost:5000
+npm run preview    # build for Workers and run locally in workerd
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+## Deployment
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Pushes to `main` are built and deployed by Cloudflare Workers Builds
+(build command `npx opennextjs-cloudflare build`, deploy command
+`npx opennextjs-cloudflare deploy`). To deploy by hand: `npm run deploy`
+(requires `wrangler login`).
 
-This project uses [`next/font`](https://nextjs.org/docs/basic-features/font-optimization) to automatically optimize and load Inter, a custom Google Font.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js/) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/deployment) for more details.
+The custom domain `schedule.rationalistmegameetup.com` is attached to the Worker
+in the Cloudflare dashboard (Settings → Domains & Routes).

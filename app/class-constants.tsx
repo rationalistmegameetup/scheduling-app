@@ -52,7 +52,7 @@ export const allLocationColors = [
   "bg-amber-500 bg-amber-200 bg-amber-100 bg-amber-400 border-amber-400 border-amber-600 focus:ring-amber-400 text-amber-400 text-amber-500 bg-amber-100",
   "bg-yellow-500 bg-yellow-200 bg-yellow-100 bg-yellow-400 border-yellow-400 border-yellow-600 focus:ring-yellow-400 text-yellow-400 text-yellow-500 bg-yellow-100",
   "bg-lime-500 bg-lime-200 bg-lime-100 bg-lime-400 border-lime-400 border-lime-600 focus:ring-lime-400 text-lime-400 text-lime-500 bg-lime-100",
-  "bg-green-500 bg-green-200 bg-green-100 bg-green-400 border-green-400 border-green-600 focus:ring-green-400 text-green-400  text-green-500 bg-green-100",
+  "bg-green-500 bg-green-200 bg-green-100 bg-green-400 border-green-400 border-green-600 focus:ring-green-400 text-green-400 text-green-500 bg-green-100",
   "bg-emerald-500 bg-emerald-200 bg-emerald-100 bg-emerald-400 border-emerald-400 border-emerald-600 focus:ring-emerald-400 text-emerald-400 text-emerald-500 bg-emerald-100",
   "bg-teal-500 bg-teal-200 bg-teal-100 bg-teal-400 border-teal-400 border-teal-600 focus:ring-teal-400 text-teal-400 text-teal-500 bg-teal-100",
   "bg-cyan-500 bg-cyan-200 bg-cyan-100 bg-cyan-400 border-cyan-400 border-cyan-600 focus:ring-cyan-400 text-cyan-400 text-cyan-500 bg-cyan-100",
