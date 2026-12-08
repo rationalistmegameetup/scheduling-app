@@ -21,12 +21,16 @@
  *
  * People are matched by email: the form's collected email against the email on
  * each Shoprocket order.
+ *
+ * API reference: https://shoprocket.io/docs/api#tag/orders (the secret key needs
+ * the "View orders" and "View customers" permissions only).
  */
 
 const SHOPROCKET_STORE_ID = 'str_034tbghKJjbJnLUhnsXLFg';
 const SHOPROCKET_API = 'https://api.shoprocket.io/v3';
 // Only orders placed on or after this date are compared (this year's event).
-const ORDERS_SINCE = '2026-09-01T00:00:00Z';
+const ORDERS_SINCE = '2026-09-01';
+const PAGE_SIZE = 100; // Shoprocket's maximum `limit`.
 const REPORT_SHEET_NAME = 'ECRM ticket discrepancies';
 
 // Ticket kinds. S = Solstice, D = megameetup day events, O = overnight room.
@@ -46,10 +50,10 @@ function kindOfProduct(productName) {
 
 /** Fetches one page of orders and logs the raw response, to check the key and API. */
 function testShoprocket() {
-  const res = shoprocketGet_('/orders', { page: 1, perPage: 2, per_page: 2 });
+  const res = shoprocketGet_('/orders', { page: 1, limit: 2, mode: 'live' });
   Logger.log('Worked with %s', res.url);
   Logger.log(JSON.stringify(res.body, null, 2).slice(0, 8000));
-  const first = (Array.isArray(res.body) ? res.body : field_(res.body, 'data', 'orders') || [])[0];
+  const first = (Array.isArray(res.body) ? res.body : field_(res.body, 'data', 'orders', 'items', 'results') || [])[0];
   if (first) {
     const full = shoprocketGet_('/orders/' + encodeURIComponent(field_(first, 'id')), {});
     Logger.log('Single order from %s', full.url);
@@ -120,15 +124,17 @@ function field_(obj, ...names) {
 function loadPurchases_() {
   const orders = [];
   for (let page = 1; ; page++) {
-    const { body } = shoprocketGet_('/orders', { page, perPage: 100, per_page: 100, createdAfter: ORDERS_SINCE });
-    const data = Array.isArray(body) ? body : field_(body, 'data', 'orders') || [];
+    // See https://shoprocket.io/docs/api#tag/orders/GET/v3/stores/{storeId}/orders
+    const { body } = shoprocketGet_('/orders', {
+      page, limit: PAGE_SIZE, from: ORDERS_SINCE, mode: 'live', sort: 'placedAt', dir: 'asc',
+    });
+    const data = Array.isArray(body) ? body : field_(body, 'data', 'orders', 'items', 'results') || [];
     data.forEach((o) => orders.push(o));
-    const meta = field_(body, 'meta', 'pagination') || {};
-    const lastPage = field_(meta, 'lastPage', 'totalPages');
-    const hasNext = lastPage ? page < lastPage : Boolean(field_(field_(body, 'links') || {}, 'next'));
-    if (!data.length || !hasNext) break;
+    const total = Number(field_(body, 'total') || field_(field_(body, 'meta', 'pagination') || {}, 'total'));
+    // A short page is the last one, whatever the response calls its pagination fields.
+    if (data.length < PAGE_SIZE || (total && orders.length >= total) || page > 50) break;
   }
-  // createdAfter may not be supported by this endpoint, so filter here too.
+  // Also filter by date here, in case `from` means something else for orders.
   const since = new Date(ORDERS_SINCE).getTime();
   const recent = orders.filter((o) => {
     const created = field_(o, 'createdAt', 'placedAt', 'created');
