@@ -22,8 +22,11 @@
  * The spreadsheet's "Behalf" tab records tickets bought for someone else: one row
  * per person, with the email they registered with under "Bought for" and the
  * email on the order under "Bought by". A buyer and everyone they bought for are
- * compared as one party (their tickets against all their registrations). The same
- * tab handles one person who registered and bought under two different emails.
+ * compared as one party (their tickets against all their registrations).
+ *
+ * The "Matching emails" tab lists people who used more than one email: the email
+ * to treat them as under "Canonical" and the other email under "Other". Their
+ * registrations and orders are merged as one person before comparing.
  *
  * People are matched by email: the form's collected email against the email on
  * each Shoprocket order.
@@ -70,9 +73,11 @@ function testShoprocket() {
 /** Builds the report and writes it to the "Discrepancies" tab. */
 function runReport() {
   const ss = reportSpreadsheet_();
-  const registrations = loadRegistrations_();
-  const purchases = loadPurchases_();
-  const rows = compare_(registrations, purchases, loadBehalf_(ss));
+  const canonical = loadMatchingEmails_(ss);
+  const registrations = loadRegistrations_(canonical);
+  const purchases = loadPurchases_(canonical);
+  const behalf = loadBehalf_(ss).map((b) => ({ forEmail: canonical(b.forEmail), byEmail: canonical(b.byEmail) }));
+  const rows = compare_(registrations, purchases, behalf);
   writeReport_(ss, rows);
 }
 
@@ -87,11 +92,12 @@ function installDailyReport() {
 
 // ---------- Google Form ----------
 
-function loadRegistrations_() {
+function loadRegistrations_(canonical) {
   const byEmail = new Map();
   FormApp.getActiveForm().getResponses().forEach((response) => {
-    const email = String(response.getRespondentEmail() || '').trim().toLowerCase();
-    if (!email) return;
+    const rawEmail = String(response.getRespondentEmail() || '').trim().toLowerCase();
+    if (!rawEmail) return;
+    const email = canonical(rawEmail);
     const answers = {};
     response.getItemResponses().forEach((r) => {
       answers[normalize(r.getItem().getTitle())] = r.getResponse();
@@ -117,7 +123,7 @@ function loadRegistrations_() {
 
 // ---------- Shoprocket ----------
 
-function loadPurchases_() {
+function loadPurchases_(canonical) {
   const orders = [];
   for (let page = 1; ; page++) {
     // See https://shoprocket.io/docs/api#tag/orders/GET/v3/stores/{storeId}/orders
@@ -148,13 +154,15 @@ function loadPurchases_() {
       order = shoprocketGet_('/orders/' + encodeURIComponent(summary.id), {}).body.data || summary;
       items = order.items || summary.itemsPreview || [];
     }
-    const email = String(order.email || summary.email || '').trim().toLowerCase();
+    const rawEmail = String(order.email || summary.email || '').trim().toLowerCase();
+    const email = rawEmail ? canonical(rawEmail) : '';
     const status = String(order.paymentStatus || '').toLowerCase();
     const number = '#' + String(order.orderNumber || order.id).replace(/^#/, '');
     const name = String(order.customerName || '').trim();
 
     const key = email || 'no-email:' + number;
-    const p = byEmail.get(key) || { email, names: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
+    const p = byEmail.get(key) || { email, names: new Set(), aliases: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
+    if (rawEmail && rawEmail !== email) p.aliases.add(rawEmail);
     if (name) p.names.add(name);
 
     const itemKinds = [];
@@ -275,6 +283,8 @@ function compare_(registrations, purchases, behalf) {
       .join('; ');
     const add = (issue, details, onlyBuy) => {
       const shownBuys = onlyBuy ? [onlyBuy] : buys;
+      const aliases = shownBuys.flatMap((p) => Array.from(p.aliases).map((a) => a + ' (as ' + p.email + ')'));
+      const aliasNote = aliases.length ? 'Orders also under ' + aliases.join(', ') : '';
       rows.push([
         issue,
         onlyBuy ? '' : regs.map((r) => r.name).join(' + '),
@@ -283,7 +293,7 @@ function compare_(registrations, purchases, behalf) {
         onlyBuy ? '' : formKinds(regs),
         describe(onlyBuy ? onlyBuy.counts : counts),
         shownBuys.flatMap((p) => p.orders.map((o) => o.number)).join(', '),
-        [details, onlyBuy ? '' : behalfNote].filter(Boolean).join(' · '),
+        [details, onlyBuy ? '' : behalfNote, aliasNote].filter(Boolean).join(' · '),
       ]);
     };
 
@@ -297,7 +307,7 @@ function compare_(registrations, purchases, behalf) {
         const hint = possibleMatches_(reg.name, purchases, registrations);
         rows.push([
           'Registered, no order under this email', reg.name, '', reg.email, formKinds([reg]), '', '',
-          hint ? 'Possibly: ' + hint + ' (if so, add a row to the Behalf tab)' : '',
+          hint ? 'Possibly: ' + hint + ' (if the same person, add them to the Matching emails tab; if they bought for this person, to the Behalf tab)' : '',
         ]);
       });
       return;
@@ -392,14 +402,15 @@ function reportSpreadsheet_() {
   ss.getSheets()[0].setName('Discrepancies');
   const behalf = ss.insertSheet('Behalf');
   behalf.getRange(1, 1, 1, 2).setValues([['Bought for', 'Bought by']]).setFontWeight('bold');
+  const matching = ss.insertSheet('Matching emails');
+  matching.getRange(1, 1, 1, 2).setValues([['Canonical', 'Other']]).setFontWeight('bold');
   props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
   return ss;
 }
 
 // Reads the "Behalf" tab: one row per person whose tickets someone else bought,
 // with the email they registered with ("Bought for") and the email on the order
-// ("Bought by"). The same person registering and buying under two different
-// emails can be listed the same way.
+// ("Bought by"). For one person who used two emails, use "Matching emails".
 function loadBehalf_(ss) {
   const sheet = ss.getSheetByName('Behalf');
   if (!sheet || sheet.getLastRow() < 2) return [];
@@ -417,6 +428,36 @@ function loadBehalf_(ss) {
       byEmail: String(row[byCol] || '').trim().toLowerCase(),
     }))
     .filter((r) => r.forEmail && r.byEmail && r.forEmail !== r.byEmail);
+}
+
+// Reads the "Matching emails" tab: one row per extra email someone used, with
+// the email to treat them as ("Canonical") and the other one ("Other"). Returns
+// a function mapping any email to its canonical form.
+function loadMatchingEmails_(ss) {
+  const map = new Map();
+  const sheet = ss.getSheetByName('Matching emails');
+  if (sheet && sheet.getLastRow() >= 2) {
+    const values = sheet.getDataRange().getValues();
+    const header = values[0].map(normalize);
+    const canonCol = header.findIndex((h) => h.includes('canonical'));
+    const otherCol = header.findIndex((h) => h.includes('other'));
+    if (canonCol < 0 || otherCol < 0) {
+      throw new Error('The Matching emails tab needs "Canonical" and "Other" columns in its first row.');
+    }
+    values.slice(1).forEach((row) => {
+      const canon = String(row[canonCol] || '').trim().toLowerCase();
+      const other = String(row[otherCol] || '').trim().toLowerCase();
+      if (canon && other && canon !== other) map.set(other, canon);
+    });
+  }
+  return (email) => {
+    const seen = new Set();
+    while (map.has(email) && !seen.has(email)) {
+      seen.add(email);
+      email = map.get(email); // follows chains, stops on loops
+    }
+    return email;
+  };
 }
 
 function writeReport_(ss, rows) {
