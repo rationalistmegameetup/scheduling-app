@@ -28,6 +28,11 @@
  * to treat them as under "Canonical" and the other email under "Other". Their
  * registrations and orders are merged as one person before comparing.
  *
+ * The "Comped tickets" tab lists free tickets: the recipient's email under
+ * "Email address" and the tickets under "Type", written like the report's ticket
+ * column ("2 × Megameetup day events", "Solstice, Overnight room"). They count
+ * the same as paid tickets.
+ *
  * People are matched by email: the form's collected email against the email on
  * each Shoprocket order.
  *
@@ -77,7 +82,8 @@ function runReport() {
   const registrations = loadRegistrations_(canonical);
   const purchases = loadPurchases_(canonical);
   const behalf = loadBehalf_(ss).map((b) => ({ forEmail: canonical(b.forEmail), byEmail: canonical(b.byEmail) }));
-  const rows = compare_(registrations, purchases, behalf);
+  const compProblems = applyComps_(purchases, loadComps_(ss, canonical));
+  const rows = compProblems.concat(compare_(registrations, purchases, behalf));
   writeReport_(ss, rows);
 }
 
@@ -285,6 +291,8 @@ function compare_(registrations, purchases, behalf) {
       const shownBuys = onlyBuy ? [onlyBuy] : buys;
       const aliases = shownBuys.flatMap((p) => Array.from(p.aliases).map((a) => a + ' (as ' + p.email + ')'));
       const aliasNote = aliases.length ? 'Orders also under ' + aliases.join(', ') : '';
+      const comps = shownBuys.filter((p) => p.comped).map((p) => describe(p.comped));
+      const compNote = comps.length ? 'Includes comped: ' + comps.join(' + ') : '';
       rows.push([
         issue,
         onlyBuy ? '' : regs.map((r) => r.name).join(' + '),
@@ -293,13 +301,13 @@ function compare_(registrations, purchases, behalf) {
         onlyBuy ? '' : formKinds(regs),
         describe(onlyBuy ? onlyBuy.counts : counts),
         shownBuys.flatMap((p) => p.orders.map((o) => o.number)).join(', '),
-        [details, onlyBuy ? '' : behalfNote, aliasNote].filter(Boolean).join(' · '),
+        [details, onlyBuy ? '' : behalfNote, aliasNote, compNote].filter(Boolean).join(' · '),
       ]);
     };
 
     if (!regs.length) {
       buys.forEach((p) => {
-        add(p.email ? 'Bought tickets, not registered' : 'Order has no email',
+        add(!p.email ? 'Order has no email' : p.orders.length ? 'Bought tickets, not registered' : 'Comped tickets, not registered',
           p.counts.O ? 'Has a room: no rooming preferences on file.' : '', p);
       });
     } else if (!buys.length) {
@@ -340,7 +348,7 @@ function compare_(registrations, purchases, behalf) {
   const order = (issue) =>
     [
       'Registered for', 'Bought Solstice', 'Bought Megameetup', 'Bought Overnight', 'Fewer ', 'Registered, no',
-      'More ', 'Possible duplicate', 'Payment', 'Room without', 'Bought tickets', 'Order has',
+      'More ', 'Possible duplicate', 'Payment', 'Room without', 'Bought tickets', 'Comped tickets', 'Order has',
     ].findIndex((prefix) => issue.startsWith(prefix));
   rows.sort((a, b) => order(a[0]) - order(b[0]) || String(a[1] || a[2]).localeCompare(String(b[1] || b[2])));
   return rows;
@@ -356,6 +364,7 @@ function countsWithoutDuplicates_(p) {
     seen.add(o.signature);
     ['S', 'D', 'O'].forEach((k) => (counts[k] += o.counts[k]));
   });
+  if (p.comped) ['S', 'D', 'O'].forEach((k) => (counts[k] += p.comped[k]));
   return counts;
 }
 
@@ -404,6 +413,8 @@ function reportSpreadsheet_() {
   behalf.getRange(1, 1, 1, 2).setValues([['Bought for', 'Bought by']]).setFontWeight('bold');
   const matching = ss.insertSheet('Matching emails');
   matching.getRange(1, 1, 1, 2).setValues([['Canonical', 'Other']]).setFontWeight('bold');
+  const comped = ss.insertSheet('Comped tickets');
+  comped.getRange(1, 1, 1, 2).setValues([['Email address', 'Type']]).setFontWeight('bold');
   props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
   return ss;
 }
@@ -460,10 +471,80 @@ function loadMatchingEmails_(ss) {
   };
 }
 
+// Reads the "Comped tickets" tab: one row per free ticket grant, with the
+// recipient's email and the tickets, written like the report's ticket column,
+// e.g. "2 × Megameetup day events" or "Solstice, Overnight room". Returns
+// { byEmail: Map(email -> {S, D, O}), problems: [rows it couldn't read] }.
+function loadComps_(ss, canonical) {
+  const byEmail = new Map();
+  const problems = [];
+  const sheet = ss.getSheetByName('Comped tickets');
+  if (!sheet || sheet.getLastRow() < 2) return { byEmail, problems };
+  const values = sheet.getDataRange().getValues();
+  const header = values[0].map(normalize);
+  const emailCol = header.findIndex((h) => h.includes('email'));
+  const typeCol = header.findIndex((h) => h.includes('type') || h.includes('ticket'));
+  if (emailCol < 0 || typeCol < 0) {
+    throw new Error('The Comped tickets tab needs "Email address" and "Type" columns in its first row.');
+  }
+  values.slice(1).forEach((row, i) => {
+    const rawEmail = String(row[emailCol] || '').trim().toLowerCase();
+    const type = String(row[typeCol] || '').trim();
+    if (!rawEmail && !type) return;
+    const counts = parseTicketList_(type);
+    if (!rawEmail || !counts) {
+      problems.push({ row: i + 2, email: rawEmail, type });
+      return;
+    }
+    const email = canonical(rawEmail);
+    const c = byEmail.get(email) || { S: 0, D: 0, O: 0 };
+    ['S', 'D', 'O'].forEach((k) => (c[k] += counts[k]));
+    byEmail.set(email, c);
+  });
+  return { byEmail, problems };
+}
+
+// "2 × Megameetup day events, Solstice" -> { S: 1, D: 2, O: 0 }; null if any part
+// isn't recognized. Accepts ×, x or * for the multiplier.
+function parseTicketList_(text) {
+  const counts = { S: 0, D: 0, O: 0 };
+  const parts = String(text).split(/[,;+\n]/).map((t) => t.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  for (const part of parts) {
+    const m = part.match(/^(\d+)\s*[×x*]\s*(.+)$/i);
+    const qty = m ? Number(m[1]) : 1;
+    const label = normalize(m ? m[2] : part);
+    const kind =
+      label.includes('solstice') ? 'S'
+      : label.includes('room') || label.includes('overnight') ? 'O'
+      : label.includes('megameetup') || label.includes('day') ? 'D'
+      : null;
+    if (!kind || !qty) return null;
+    counts[kind] += qty;
+  }
+  return counts;
+}
+
+// Adds comped tickets to each person's purchases (creating an entry for people
+// with comps but no orders). Returns report rows for comp rows it couldn't read.
+function applyComps_(purchases, comps) {
+  comps.byEmail.forEach((c, email) => {
+    const p = purchases.get(email) ||
+      { email, names: new Set(), aliases: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
+    p.comped = c;
+    ['S', 'D', 'O'].forEach((k) => (p.counts[k] += c[k]));
+    purchases.set(email, p);
+  });
+  return comps.problems.map((x) => [
+    'Comped tickets row not understood', '', '', x.email, '', '', '',
+    'Row ' + x.row + ' of the Comped tickets tab: "' + x.type + '". Write it like "2 × Megameetup day events" or "Solstice, Overnight room".',
+  ]);
+}
+
 function writeReport_(ss, rows) {
   const sheet = ss.getSheetByName('Discrepancies') || ss.insertSheet('Discrepancies', 0);
   sheet.clearContents();
-  const header = ['Issue', 'Name on form', 'Name on order', 'Email', 'Registered for', 'Bought (paid)', 'Orders', 'Details'];
+  const header = ['Issue', 'Name on form', 'Name on order', 'Email', 'Registered for', 'Bought (paid) or comped', 'Orders', 'Details'];
   const stamp = 'Updated ' + Utilities.formatDate(new Date(), 'America/New_York', 'yyyy-MM-dd HH:mm z') + ' · ' + rows.length + ' issues';
   sheet.getRange(1, 1).setValue(stamp);
   sheet.getRange(2, 1, 1, header.length).setValues([header]).setFontWeight('bold');
