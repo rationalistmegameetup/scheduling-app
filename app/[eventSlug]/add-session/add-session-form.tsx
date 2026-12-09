@@ -215,7 +215,7 @@ function getAvailableStartTimes(
 ) {
   const locationSelected = !!location;
   const filteredSessions = locationSelected
-    ? sessions.filter((s) => s["Location name"][0] === location)
+    ? sessions.filter((s) => s["Location name"].includes(location))
     : sessions;
   const sortedSessions = filteredSessions.sort(
     (a, b) =>

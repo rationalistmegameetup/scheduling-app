@@ -71,7 +71,7 @@ export async function POST(req: Request) {
 
     if (!sessionValid) {
       console.error("Session validation failed for:", session);
-      console.error("Existing sessions at location:", existingSessions.filter(s => s["Location"][0] === session["Location"][0]));
+      console.error("Existing sessions at location:", existingSessions.filter(s => s["Location"].includes(session["Location"][0])));
       return new Response(
         JSON.stringify({
           error: "Session validation failed",
@@ -115,17 +115,15 @@ const validateSession = (
   const sessionEnd = new Date(session["End time"]);
   const sessionStartsBeforeEnds = sessionStart < sessionEnd;
   const sessionStartsAfterNow = sessionStart > new Date();
+  // A session can occupy several locations (e.g. a whole-room closure), so
+  // check all of them, not just the first.
   const sessionsHere = existingSessions.filter((s) => {
-    return s["Location"][0] === session["Location"][0];
+    return s["Location"].includes(session["Location"][0]);
   });
   const concurrentSessions = sessionsHere.filter((s) => {
     const sStart = new Date(s["Start time"]);
     const sEnd = new Date(s["End time"]);
-    return (
-      (sStart < sessionStart && sEnd > sessionStart) ||
-      (sStart < sessionEnd && sEnd > sessionEnd) ||
-      (sStart > sessionStart && sEnd < sessionEnd)
-    );
+    return sStart < sessionEnd && sEnd > sessionStart; // any overlap
   });
   const sessionValid =
     sessionStartsBeforeEnds &&
