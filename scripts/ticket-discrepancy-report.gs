@@ -122,13 +122,19 @@ function loadRegistrations_(canonical) {
       const key = Object.keys(FORM_CHOICE_KINDS).find((c) => normalize(c) === normalize(choice));
       if (key) kinds.add(FORM_CHOICE_KINDS[key]);
     });
-    const onBehalf = String(answer(ON_BEHALF_QUESTION) || '').trim();
+    const rawOnBehalf = String(answer(ON_BEHALF_QUESTION) || '').trim();
+    const onBehalf = rawOnBehalf && !NOT_ON_BEHALF.test(rawOnBehalf) ? rawOnBehalf : '';
+    const name = String(answer(NAME_QUESTION) || '').trim();
     const prev = byEmail.get(email);
+    // Someone who registers again (e.g. to tick a box they missed) is registered
+    // for everything ticked on any of their responses; the latest name and
+    // plus-one win when given.
+    if (prev) prev.kinds.forEach((k) => kinds.add(k));
     byEmail.set(email, {
       email,
-      name: String(answer(NAME_QUESTION) || '').trim(),
-      kinds, // the latest response from an email wins
-      onBehalf: onBehalf && !NOT_ON_BEHALF.test(onBehalf) ? onBehalf : '',
+      name: name || (prev ? prev.name : ''),
+      kinds,
+      onBehalf: onBehalf || (prev ? prev.onBehalf : ''),
       responses: (prev ? prev.responses : 0) + 1,
     });
   });
