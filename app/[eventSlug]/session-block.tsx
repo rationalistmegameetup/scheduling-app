@@ -72,7 +72,7 @@ export function BookableSessionCard(props: {
   const timeParam = DateTime.fromISO(session["Start time"])
     .setZone(CONSTS.TIME_ZONE)
     .toFormat("HH:mm");
-  const eventSlug = eventName.replace(" ", "-");
+  const eventSlug = eventName.replace(/ /g, "-");
   return (
     <div className={`row-span-${numHalfHours} my-0.5 min-h-10`}>
       <Link
