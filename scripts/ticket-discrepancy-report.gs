@@ -31,7 +31,9 @@
  * The "Comped tickets" tab lists free tickets: the recipient's email under
  * "Email address" and the tickets under "Type", written like the report's ticket
  * column ("2 × Megameetup day events", "Solstice, Overnight room"). They count
- * the same as paid tickets.
+ * the same as paid tickets. If the person also has a partly refunded order with
+ * a ticket of the same kind, that ticket is taken to be the one refunded and
+ * comped instead, so it counts once.
  *
  * The "Canceled registrations" tab lists people who canceled, one email per row
  * under "Email address". Their form responses are ignored, and so are their
@@ -298,7 +300,9 @@ function compare_(registrations, purchases, behalf) {
       const aliases = shownBuys.flatMap((p) => Array.from(p.aliases).map((a) => a + ' (as ' + p.email + ')'));
       const aliasNote = aliases.length ? 'Orders also under ' + aliases.join(', ') : '';
       const comps = shownBuys.filter((p) => p.comped).map((p) => describe(p.comped));
-      const compNote = comps.length ? 'Includes comped: ' + comps.join(' + ') : '';
+      const swapped = shownBuys.flatMap((p) => p.refundedForComp || []);
+      const compNote = (comps.length ? 'Includes comped: ' + comps.join(' + ') : '') +
+        (swapped.length ? ' (refunded on ' + swapped.join(', ') + ')' : '');
       rows.push([
         issue,
         onlyBuy ? '' : regs.map((r) => r.name).join(' + '),
@@ -540,6 +544,24 @@ function applyComps_(purchases, comps) {
     const p = purchases.get(email) ||
       { email, names: new Set(), aliases: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
     p.comped = c;
+    // A partly refunded order holding a ticket of a comped kind is taken to be
+    // one where that ticket was refunded and comped instead: count it once.
+    const left = { S: c.S, D: c.D, O: c.O };
+    p.orders.filter((o) => o.status === 'partially_refunded').forEach((o) => {
+      let covered = false;
+      ['S', 'D', 'O'].forEach((k) => {
+        const n = Math.min(left[k], o.counts[k]);
+        if (!n) return;
+        o.counts[k] -= n;
+        p.counts[k] -= n;
+        left[k] -= n;
+        covered = true;
+      });
+      if (covered) {
+        p.unpaid = p.unpaid.filter((u) => !u.startsWith(o.number + ' '));
+        (p.refundedForComp = p.refundedForComp || []).push(o.number);
+      }
+    });
     ['S', 'D', 'O'].forEach((k) => (p.counts[k] += c[k]));
     purchases.set(email, p);
   });
