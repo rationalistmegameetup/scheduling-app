@@ -137,7 +137,9 @@ function loadRegistrations_(canonical) {
 
 // ---------- Shoprocket ----------
 
-function loadPurchases_(canonical) {
+// Every live, non-test, non-cancelled order since ORDERS_SINCE, with its items:
+// [{ number, status, name, rawEmail, items: [{ name, quantity }] }].
+function fetchOrders_() {
   const orders = [];
   for (let page = 1; ; page++) {
     // See https://shoprocket.io/docs/api#tag/orders/GET/v3/stores/{storeId}/orders
@@ -152,51 +154,59 @@ function loadPurchases_(canonical) {
   }
   // Also filter by date here, in case `from` means something else for orders.
   const since = new Date(ORDERS_SINCE).getTime();
-  const recent = orders.filter((o) => {
-    const created = o.placedAt || o.createdAt;
-    return !created || new Date(created).getTime() >= since;
-  });
+  return orders
+    .filter((o) => {
+      const created = o.placedAt || o.createdAt;
+      return !created || new Date(created).getTime() >= since;
+    })
+    .filter((o) => !o.isTest && String(o.status).toLowerCase() !== 'cancelled')
+    .map((summary) => {
+      // The list includes up to a few items per order as `itemsPreview`; fetch the
+      // full order only when the preview is missing or shorter than the order.
+      let order = summary;
+      let items = summary.itemsPreview;
+      if (!Array.isArray(items) || (summary.lineCount && items.length < summary.lineCount)) {
+        order = shoprocketGet_('/orders/' + encodeURIComponent(summary.id), {}).body.data || summary;
+        items = order.items || summary.itemsPreview || [];
+      }
+      return {
+        number: '#' + String(order.orderNumber || order.id).replace(/^#/, ''),
+        status: String(order.paymentStatus || '').toLowerCase(),
+        name: String(order.customerName || '').trim(),
+        rawEmail: String(order.email || summary.email || '').trim().toLowerCase(),
+        items: items.map((item) => ({ name: String(item.name || ''), quantity: Number(item.quantity) || 1 })),
+      };
+    });
+}
 
+// Payment statuses whose tickets don't count.
+const VOID_STATUSES = ['refunded', 'cancelled', 'failed'];
+
+function loadPurchases_(canonical) {
   const byEmail = new Map();
-  recent.forEach((summary) => {
-    if (summary.isTest || String(summary.status).toLowerCase() === 'cancelled') return;
-    // The list includes up to a few items per order as `itemsPreview`; fetch the
-    // full order only when the preview is missing or shorter than the order.
-    let order = summary;
-    let items = summary.itemsPreview;
-    if (!Array.isArray(items) || (summary.lineCount && items.length < summary.lineCount)) {
-      order = shoprocketGet_('/orders/' + encodeURIComponent(summary.id), {}).body.data || summary;
-      items = order.items || summary.itemsPreview || [];
-    }
-    const rawEmail = String(order.email || summary.email || '').trim().toLowerCase();
-    const email = rawEmail ? canonical(rawEmail) : '';
-    const status = String(order.paymentStatus || '').toLowerCase();
-    const number = '#' + String(order.orderNumber || order.id).replace(/^#/, '');
-    const name = String(order.customerName || '').trim();
-
-    const key = email || 'no-email:' + number;
+  fetchOrders_().forEach((o) => {
+    const email = o.rawEmail ? canonical(o.rawEmail) : '';
+    const key = email || 'no-email:' + o.number;
     const p = byEmail.get(key) || { email, names: new Set(), aliases: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
-    if (rawEmail && rawEmail !== email) p.aliases.add(rawEmail);
-    if (name) p.names.add(name);
+    if (o.rawEmail && o.rawEmail !== email) p.aliases.add(o.rawEmail);
+    if (o.name) p.names.add(o.name);
 
     const itemKinds = [];
     const orderCounts = { S: 0, D: 0, O: 0 };
-    items.forEach((item) => {
-      const productName = String(item.name || '');
-      const kind = kindOfProduct(productName);
-      const qty = Number(item.quantity) || 1;
+    o.items.forEach((item) => {
+      const kind = kindOfProduct(item.name);
       if (kind) {
-        itemKinds.push(qty + kind);
-        if (!['refunded', 'cancelled', 'failed'].includes(status)) {
-          p.counts[kind] += qty;
-          orderCounts[kind] += qty;
+        itemKinds.push(item.quantity + kind);
+        if (!VOID_STATUSES.includes(o.status)) {
+          p.counts[kind] += item.quantity;
+          orderCounts[kind] += item.quantity;
         }
       } else {
-        p.other.push(productName);
+        p.other.push(item.name);
       }
     });
-    p.orders.push({ number, status, counts: orderCounts, signature: itemKinds.sort().join(',') });
-    if (status && status !== 'paid') p.unpaid.push(number + ' (' + status + ')');
+    p.orders.push({ number: o.number, status: o.status, counts: orderCounts, signature: itemKinds.sort().join(',') });
+    if (o.status && o.status !== 'paid') p.unpaid.push(o.number + ' (' + o.status + ')');
     byEmail.set(key, p);
   });
   return byEmail;
