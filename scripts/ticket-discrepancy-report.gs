@@ -350,7 +350,9 @@ function compare_(registrations, purchases, behalf) {
         if (want && !counts[k]) {
           add('Registered for ' + KIND_LABELS[k] + ' but didn\'t buy it', want > 1 ? want + ' people registered' : '');
         } else if (!want && counts[k]) {
-          add('Bought ' + KIND_LABELS[k] + ' but didn\'t register for it', '');
+          // A registrant who bought Solstice but didn't tick it on the form needs
+          // nothing done, so that alone isn't reported.
+          if (k !== 'S') add('Bought ' + KIND_LABELS[k] + ' but didn\'t register for it', '');
         } else if (have < want) {
           add('Fewer ' + KIND_LABELS[k] + ' tickets than registered people',
             have + ' bought; ' + want + ' registered' + (plusOnes.length ? ' (incl. ' + plusOnes.join(', ') + ')' : '') + '.');
