@@ -35,10 +35,12 @@
  * a ticket of the same kind, that ticket is taken to be the one refunded and
  * comped instead, so it counts once.
  *
- * The "Canceled registrations" tab lists people who canceled, one email per row
- * under "Email address". Their form responses are ignored, and so are their
- * refunded or cancelled orders. If they still hold paid or comped tickets, the
- * report says so.
+ * The "Canceled registrations" tab lists people who canceled: their email under
+ * "Email address" and what they dropped under "No longer registered for" (e.g.
+ * "Solstice"; blank means everything). Dropped tickets are taken off their form
+ * registration. Someone who dropped everything is left out entirely, and so are
+ * their refunded or cancelled orders; if they still hold paid or comped
+ * tickets, the report says so.
  *
  * People are matched by email: the form's collected email against the email on
  * each Shoprocket order.
@@ -90,7 +92,12 @@ function runReport() {
   const purchases = loadPurchases_(canonical);
   const behalf = loadBehalf_(ss).map((b) => ({ forEmail: canonical(b.forEmail), byEmail: canonical(b.byEmail) }));
   const compProblems = applyComps_(purchases, loadComps_(ss, canonical));
-  const cancelRows = applyCancellations_(registrations, purchases, loadCanceled_(ss, canonical));
+  const canceled = loadCanceled_(ss, canonical);
+  const fullyCanceled = removeCanceledKinds_(registrations, canceled.byEmail);
+  const cancelRows = canceled.problems.map((x) => [
+    'Canceled registrations row not understood', '', '', x.email, '', '', '',
+    'Row ' + x.row + ' of the Canceled registrations tab: "' + x.what + '". Write it like "Solstice" or "Solstice, Overnight room", or leave it blank if they canceled everything.',
+  ]).concat(applyCancellations_(registrations, purchases, fullyCanceled));
   const rows = compProblems.concat(cancelRows, compare_(registrations, purchases, behalf));
   writeReport_(ss, rows);
 }
@@ -444,7 +451,7 @@ function reportSpreadsheet_() {
   const comped = ss.insertSheet('Comped tickets');
   comped.getRange(1, 1, 1, 2).setValues([['Email address', 'Type']]).setFontWeight('bold');
   const canceled = ss.insertSheet('Canceled registrations');
-  canceled.getRange(1, 1).setValue('Email address').setFontWeight('bold');
+  canceled.getRange(1, 1, 1, 2).setValues([['Email address', 'No longer registered for']]).setFontWeight('bold');
   props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
   return ss;
 }
@@ -589,19 +596,53 @@ function applyComps_(purchases, comps) {
   ]);
 }
 
-// Reads the "Canceled registrations" tab: one email per row under
-// "Email address" (or the first column). Returns a Set of canonical emails.
+// Reads the "Canceled registrations" tab: one row per person, their email under
+// "Email address" and, under "No longer registered for", what they dropped,
+// written like the report's ticket column ("Solstice" or "Solstice, Overnight
+// room"). A blank second column means they canceled everything. Returns
+// { byEmail: Map(canonical email -> Set of kinds), problems: [unreadable rows] }.
 function loadCanceled_(ss, canonical) {
-  const out = new Set();
+  const byEmail = new Map();
+  const problems = [];
   const sheet = ss.getSheetByName('Canceled registrations');
-  if (!sheet || sheet.getLastRow() < 2) return out;
+  if (!sheet || sheet.getLastRow() < 2) return { byEmail, problems };
   const values = sheet.getDataRange().getValues();
-  const col = Math.max(0, values[0].map(normalize).findIndex((h) => h.includes('email')));
-  values.slice(1).forEach((row) => {
-    const email = String(row[col] || '').trim().toLowerCase();
-    if (email) out.add(canonical(email));
+  const header = values[0].map(normalize);
+  const emailCol = Math.max(0, header.findIndex((h) => h.includes('email')));
+  const whatCol = header.findIndex((h, i) => i !== emailCol && (h.includes('no longer') || h.includes('registered for')));
+  values.slice(1).forEach((row, i) => {
+    const email = String(row[emailCol] || '').trim().toLowerCase();
+    if (!email) return;
+    const what = whatCol >= 0 ? String(row[whatCol] || '').trim() : '';
+    let kinds;
+    if (!what) {
+      kinds = new Set(['S', 'D', 'O']);
+    } else {
+      const counts = parseTicketList_(what);
+      if (!counts) {
+        problems.push({ row: i + 2, email, what });
+        return;
+      }
+      kinds = new Set(['S', 'D', 'O'].filter((k) => counts[k]));
+    }
+    const key = canonical(email);
+    const prev = byEmail.get(key);
+    if (prev) prev.forEach((k) => kinds.add(k));
+    byEmail.set(key, kinds);
   });
-  return out;
+  return { byEmail, problems };
+}
+
+// Takes what people canceled off their registrations. Returns the Set of emails
+// that canceled everything (all three kinds, or everything they'd registered for).
+function removeCanceledKinds_(registrations, canceledByEmail) {
+  const fully = new Set();
+  canceledByEmail.forEach((kinds, email) => {
+    const reg = registrations.get(email);
+    if (reg) kinds.forEach((k) => reg.kinds.delete(k));
+    if (kinds.size === 3 || (reg && !reg.kinds.size)) fully.add(email);
+  });
+  return fully;
 }
 
 // Takes canceled people out of the comparison: drops their registrations and

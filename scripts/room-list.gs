@@ -30,7 +30,7 @@ function logRoomList() {
   const ss = reportSpreadsheet_();
   const canonical = loadMatchingEmails_(ss);
   const registrations = loadRegistrations_(canonical);
-  const canceled = loadCanceled_(ss, canonical);
+  const canceled = removeCanceledKinds_(registrations, loadCanceled_(ss, canonical).byEmail);
   canceled.forEach((e) => registrations.delete(e));
   const behalf = loadBehalf_(ss).map((b) => ({ forEmail: canonical(b.forEmail), byEmail: canonical(b.byEmail) }));
   const comps = loadComps_(ss, canonical).byEmail;
