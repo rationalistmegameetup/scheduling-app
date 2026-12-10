@@ -33,6 +33,11 @@
  * column ("2 × Megameetup day events", "Solstice, Overnight room"). They count
  * the same as paid tickets.
  *
+ * The "Canceled registrations" tab lists people who canceled, one email per row
+ * under "Email address". Their form responses are ignored, and so are their
+ * refunded or cancelled orders. If they still hold paid or comped tickets, the
+ * report says so.
+ *
  * People are matched by email: the form's collected email against the email on
  * each Shoprocket order.
  *
@@ -83,7 +88,8 @@ function runReport() {
   const purchases = loadPurchases_(canonical);
   const behalf = loadBehalf_(ss).map((b) => ({ forEmail: canonical(b.forEmail), byEmail: canonical(b.byEmail) }));
   const compProblems = applyComps_(purchases, loadComps_(ss, canonical));
-  const rows = compProblems.concat(compare_(registrations, purchases, behalf));
+  const cancelRows = applyCancellations_(registrations, purchases, loadCanceled_(ss, canonical));
+  const rows = compProblems.concat(cancelRows, compare_(registrations, purchases, behalf));
   writeReport_(ss, rows);
 }
 
@@ -415,6 +421,8 @@ function reportSpreadsheet_() {
   matching.getRange(1, 1, 1, 2).setValues([['Canonical', 'Other']]).setFontWeight('bold');
   const comped = ss.insertSheet('Comped tickets');
   comped.getRange(1, 1, 1, 2).setValues([['Email address', 'Type']]).setFontWeight('bold');
+  const canceled = ss.insertSheet('Canceled registrations');
+  canceled.getRange(1, 1).setValue('Email address').setFontWeight('bold');
   props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
   return ss;
 }
@@ -539,6 +547,54 @@ function applyComps_(purchases, comps) {
     'Comped tickets row not understood', '', '', x.email, '', '', '',
     'Row ' + x.row + ' of the Comped tickets tab: "' + x.type + '". Write it like "2 × Megameetup day events" or "Solstice, Overnight room".',
   ]);
+}
+
+// Reads the "Canceled registrations" tab: one email per row under
+// "Email address" (or the first column). Returns a Set of canonical emails.
+function loadCanceled_(ss, canonical) {
+  const out = new Set();
+  const sheet = ss.getSheetByName('Canceled registrations');
+  if (!sheet || sheet.getLastRow() < 2) return out;
+  const values = sheet.getDataRange().getValues();
+  const col = Math.max(0, values[0].map(normalize).findIndex((h) => h.includes('email')));
+  values.slice(1).forEach((row) => {
+    const email = String(row[col] || '').trim().toLowerCase();
+    if (email) out.add(canonical(email));
+  });
+  return out;
+}
+
+// Takes canceled people out of the comparison: drops their registrations and
+// their orders. Returns a report row for anyone who still holds tickets (paid,
+// pending or comped), since those may need refunding or un-comping.
+function applyCancellations_(registrations, purchases, canceled) {
+  const rows = [];
+  const describe = (c) =>
+    ['S', 'D', 'O'].filter((k) => c[k]).map((k) => (c[k] > 1 ? c[k] + ' × ' : '') + KIND_LABELS[k]).join(', ');
+  canceled.forEach((email) => {
+    const reg = registrations.get(email);
+    registrations.delete(email);
+    const p = purchases.get(email);
+    if (!p) return;
+    purchases.delete(email);
+    const held = describe(p.counts);
+    if (!held) return; // everything refunded or cancelled: nothing to report
+    rows.push([
+      'Canceled registration still has tickets',
+      reg ? reg.name : '',
+      Array.from(p.names).join(' / '),
+      email,
+      '',
+      held,
+      p.orders.map((o) => o.number).join(', '),
+      [
+        p.unpaid.length ? 'Not fully paid: ' + p.unpaid.join(', ') : '',
+        p.comped ? 'Includes comped: ' + describe(p.comped) : '',
+        'Refund or remove these, or take them off the Canceled registrations tab.',
+      ].filter(Boolean).join(' · '),
+    ]);
+  });
+  return rows;
 }
 
 function writeReport_(ss, rows) {
