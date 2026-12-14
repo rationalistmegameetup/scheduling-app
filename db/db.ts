@@ -31,6 +31,7 @@ export class AirtableUnavailableError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "AirtableUnavailableError";
+    console.error("Airtable unavailable:", message);
   }
 }
 
