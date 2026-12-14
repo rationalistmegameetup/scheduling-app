@@ -120,8 +120,10 @@ function loadRegistrations_(canonical) {
     if (!rawEmail) return;
     const email = canonical(rawEmail);
     const answers = {};
+    const byTitle = {}; // original question title -> answer, for other scripts
     response.getItemResponses().forEach((r) => {
       answers[normalize(r.getItem().getTitle())] = r.getResponse();
+      byTitle[r.getItem().getTitle()] = r.getResponse();
     });
     const answer = (title) => answers[normalize(title)];
     const kinds = new Set();
@@ -137,7 +139,14 @@ function loadRegistrations_(canonical) {
     // for everything ticked on any of their responses; the latest name and
     // plus-one win when given.
     if (prev) prev.kinds.forEach((k) => kinds.add(k));
+    // Answers from every response, the latest non-blank one winning per question.
+    const allAnswers = Object.assign({}, prev ? prev.answers : {});
+    Object.keys(byTitle).forEach((t) => {
+      const v = [].concat(byTitle[t]).join(', ').trim();
+      if (v) allAnswers[t] = v;
+    });
     byEmail.set(email, {
+      answers: allAnswers,
       email,
       name: name || (prev ? prev.name : ''),
       kinds,
