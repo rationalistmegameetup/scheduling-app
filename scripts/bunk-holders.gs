@@ -14,6 +14,9 @@
  * by <buyer>". A single bunk whose buyer didn't tick a room is taken to be the
  * buyer's own. Comped rooms go to the email on the Comped tickets tab.
  *
+ * At the end it lists anyone who ticked an overnight room on the form but has
+ * no bunk: none bought, comped, or bought for them by someone on the Behalf tab.
+ *
  * Rooming preferences are the answers to the form's "Megameetup Overnight"
  * questions, matched by the first line of their titles (ROOMING_QUESTIONS).
  */
@@ -159,6 +162,21 @@ function logBunkHolders() {
       out.push('     No registration found for this person.');
     }
   });
+  // Registered for an overnight room, but no bunk bought, comped or bought for them.
+  const holderEmails = new Set(holders.map((h) => h.email).filter(Boolean));
+  const missing = [];
+  registrations.forEach((r, email) => {
+    if (r.kinds.has('O') && !holderEmails.has(email)) missing.push(r);
+  });
+  missing.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  if (missing.length) {
+    out.push('', 'REGISTERED FOR A BUNK BUT HAS NONE (' + missing.length + '): no bunk bought, comped, or bought for them');
+    missing.forEach((r, i) => {
+      out.push((i + 1) + '. ' + r.name + ' <' + r.email + '>');
+      roomingPreferences_(r).forEach((p) => out.push('     ' + p));
+    });
+  }
+
   out.unshift(
     'PEOPLE WITH BUNKS (' + holders.length + '): ' +
     Object.keys(counts).map((k) => counts[k] + ' × ' + k).join(', '),
