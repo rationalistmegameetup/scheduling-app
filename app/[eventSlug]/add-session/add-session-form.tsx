@@ -8,6 +8,7 @@ import { CheckIcon, ChevronUpDownIcon } from "@heroicons/react/16/solid";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { DateTime } from "luxon";
 import { useRouter, useSearchParams } from "next/navigation";
+import { ORGANIZER_EMAIL } from "@/utils/errors";
 import { convertParamDateTime, dateOnDay } from "@/utils/utils";
 import { MyListbox } from "./select";
 import { Day } from "@/db/days";
@@ -90,6 +91,12 @@ export function AddSessionForm(props: {
       router.push(`/${eventName.replace(/ /g, "-")}/add-session/confirmation`);
     } else {
       console.error("Failed to add session");
+      const body = await res.json().catch(() => ({}));
+      window.alert(
+        res.status === 503 && body.error
+          ? body.error
+          : `Sorry, your session couldn't be added. Check that the time slot is still free and try again, or email ${ORGANIZER_EMAIL}.`
+      );
     }
     setIsSubmitting(false);
   };

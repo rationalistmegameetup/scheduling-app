@@ -1,5 +1,5 @@
 import { CONSTS } from "@/utils/constants";
-import { base } from "./db";
+import { getTable } from "./db";
 import { Session } from "./sessions";
 
 export type Day = {
@@ -12,46 +12,25 @@ export type Day = {
   ID: string;
   Sessions: Session[];
 };
+
+const pick = (f: Record<string, any>, keys: string[]) =>
+  Object.fromEntries(keys.filter((k) => k in f).map((k) => [k, f[k]]));
+
+async function allDays(): Promise<Day[]> {
+  const keys = ["Start", "End", "Start bookings", "End bookings"];
+  if (CONSTS.MULTIPLE_EVENTS) keys.push("Event name", "Event");
+  return (await getTable("Days"))
+    .map((r) => ({ ...pick(r.fields, keys), Sessions: [], ID: r.id }) as unknown as Day)
+    .sort((a, b) => new Date(a.Start).getTime() - new Date(b.Start).getTime());
+}
+
 export async function getDays() {
-  const days: Day[] = [];
-  const fieldsToFetch = ["Start", "End", "Start bookings", "End bookings"];
-  CONSTS.MULTIPLE_EVENTS && fieldsToFetch.push("Event name", "Event");
-  await base("Days")
-    .select({
-      fields: fieldsToFetch,
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        days.push({ ...record.fields, Sessions: [], ID: record.id });
-      });
-      fetchNextPage();
-    });
-  const sortedDays = days.sort((a, b) => {
-    return new Date(a.Start).getTime() - new Date(b.Start).getTime();
-  });
-  return sortedDays;
+  return allDays();
 }
 
 export async function getDaysByEvent(eventName: string) {
-  const days: Day[] = [];
-  const filterFormula = CONSTS.MULTIPLE_EVENTS
-    ? `{Event name} = "${eventName}"`
-    : "1";
-  const fieldsToFetch = ["Start", "End", "Start bookings", "End bookings"];
-  CONSTS.MULTIPLE_EVENTS && fieldsToFetch.push("Event name", "Event");
-  await base("Days")
-    .select({
-      fields: fieldsToFetch,
-      filterByFormula: filterFormula,
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        days.push({ ...record.fields, Sessions: [], ID: record.id });
-      });
-      fetchNextPage();
-    });
-  const sortedDays = days.sort((a, b) => {
-    return new Date(a.Start).getTime() - new Date(b.Start).getTime();
-  });
-  return sortedDays;
+  const days = await allDays();
+  return CONSTS.MULTIPLE_EVENTS
+    ? days.filter((d) => ([] as string[]).concat(d["Event name"] || []).includes(eventName))
+    : days;
 }

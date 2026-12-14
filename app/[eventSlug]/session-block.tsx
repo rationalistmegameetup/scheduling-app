@@ -14,6 +14,7 @@ import { CurrentUserModal } from "../modals";
 import { UserContext } from "../context";
 import { useScreenWidth } from "@/utils/hooks";
 import { CONSTS } from "@/utils/constants";
+import { ORGANIZER_EMAIL } from "@/utils/errors";
 
 export function SessionBlock(props: {
   eventName: string;
@@ -91,7 +92,7 @@ function BlankSessionCard(props: { numHalfHours: number }) {
 }
 
 async function rsvp(guestId: string, sessionId: string, remove = false) {
-  await fetch("/api/toggle-rsvp", {
+  const res = await fetch("/api/toggle-rsvp", {
     method: "POST",
     body: JSON.stringify({
       guestId,
@@ -99,6 +100,10 @@ async function rsvp(guestId: string, sessionId: string, remove = false) {
       remove,
     }),
   });
+  if (!res.ok) {
+    const body = await res.json().catch(() => ({}));
+    window.alert(body.error || `Sorry, your RSVP didn't go through. Please try again, or email ${ORGANIZER_EMAIL}.`);
+  }
 }
 
 export function RealSessionCard(props: {

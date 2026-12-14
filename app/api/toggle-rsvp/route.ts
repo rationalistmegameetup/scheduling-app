@@ -1,4 +1,5 @@
-import { base } from "@/db/db";
+import { AirtableUnavailableError, createRecords, deleteRecords, fetchTable, invalidate } from "@/db/db";
+import { unavailableResponse } from "@/utils/errors";
 
 type RSVPParams = {
   sessionId: string;
@@ -8,45 +9,29 @@ type RSVPParams = {
 
 export const dynamic = "force-dynamic"; // defaults to auto
 
+const isRecordId = (s: unknown) => typeof s === "string" && /^rec[A-Za-z0-9]{14}$/.test(s);
+
 export async function POST(req: Request) {
   const { sessionId, guestId, remove } = (await req.json()) as RSVPParams;
-
-  if (!remove) {
-    await base("RSVPs").create(
-      [
-        {
-          fields: { Session: [sessionId], Guest: [guestId] },
-        },
-      ],
-      function (err: string, records: any) {
-        if (err) {
-          console.error(err);
-          return;
-        }
-        records.forEach(function (record: any) {
-          console.log(record.getId());
-        });
-      }
-    );
-  } else {
-    console.log("REMOVING RSVP", { sessionId, guestId });
-    await base("RSVPs")
-      .select({
-        filterByFormula: `AND({Session ID} = "${sessionId}", {Guest ID} = "${guestId}")`,
-      })
-      .eachPage(function page(records: any, fetchNextPage: any) {
-        console.log("RECORDS", { records });
-        records.forEach(function (record: any) {
-          base("RSVPs").destroy([record.getId()], function (err: string) {
-            if (err) {
-              console.error(err);
-              return;
-            }
-          });
-        });
-        fetchNextPage();
-      });
+  if (!isRecordId(sessionId) || !isRecordId(guestId)) {
+    return Response.json({ error: "Bad session or guest" }, { status: 400 });
   }
-
-  return Response.json({ success: true });
+  try {
+    if (!remove) {
+      await createRecords("RSVPs", [{ fields: { Session: [sessionId], Guest: [guestId] } }]);
+    } else {
+      const matches = await fetchTable(
+        "RSVPs",
+        `AND({Session ID} = "${sessionId}", {Guest ID} = "${guestId}")`
+      );
+      await deleteRecords("RSVPs", matches.map((r) => r.id));
+    }
+    // Sessions show an RSVP count, so they change too.
+    await invalidate("RSVPs", "Sessions");
+    return Response.json({ success: true });
+  } catch (err) {
+    console.error("RSVP failed:", err);
+    if (err instanceof AirtableUnavailableError) return unavailableResponse();
+    throw err;
+  }
 }

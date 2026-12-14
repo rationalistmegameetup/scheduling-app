@@ -1,4 +1,4 @@
-import { base } from "./db";
+import { getTable } from "./db";
 
 export type Location = {
   Name: string;
@@ -12,46 +12,36 @@ export type Location = {
   Index: number;
   "Area description"?: string;
 };
+
+const FIELDS = [
+  "Name",
+  "Image url",
+  "Description",
+  "Capacity",
+  "Color",
+  "Hidden",
+  "Bookable",
+  "Index",
+  "Area description",
+];
+
+async function visibleLocations(): Promise<Location[]> {
+  return (await getTable("Locations"))
+    .filter((r) => !r.fields.Hidden)
+    .map(
+      (r) =>
+        ({
+          ...Object.fromEntries(FIELDS.filter((k) => k in r.fields).map((k) => [k, r.fields[k]])),
+          ID: r.id,
+        }) as Location
+    )
+    .sort((a, b) => (a.Index ?? 0) - (b.Index ?? 0));
+}
+
 export async function getLocations() {
-  const locations: Location[] = [];
-  await base("Locations")
-    .select({
-      fields: [
-        "Name",
-        "Image url",
-        "Description",
-        "Capacity",
-        "Color",
-        "Hidden",
-        "Bookable",
-        "Index",
-        "Area description",
-      ],
-      filterByFormula: `{Hidden} = FALSE()`,
-      sort: [{ field: "Index", direction: "asc" }],
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        locations.push({ ...record.fields, ID: record.id });
-      });
-      fetchNextPage();
-    });
-  return locations;
+  return visibleLocations();
 }
 
 export async function getBookableLocations() {
-  const locations: Location[] = [];
-  await base("Locations")
-    .select({
-      fields: ["Name", "Capacity", "Color", "Hidden", "Bookable"],
-      filterByFormula: `AND({Hidden} = FALSE(), {Bookable} = TRUE())`,
-      sort: [{ field: "Index", direction: "asc" }],
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        locations.push({ ...record.fields, ID: record.id });
-      });
-      fetchNextPage();
-    });
-  return locations;
+  return (await visibleLocations()).filter((l) => l.Bookable);
 }

@@ -1,5 +1,4 @@
-import { CONSTS } from "@/utils/constants";
-import { base } from "./db";
+import { getTable } from "./db";
 
 export type Event = {
   Name: string;
@@ -11,54 +10,14 @@ export type Event = {
   "Location names"?: string[];
 };
 
-const eventFields = [
-  "Name",
-  "Description",
-  "Website",
-  "Start",
-  "End",
-];
-
-const fieldsIfMultipleEvents = [
-  "Guests",
-  "Location names"
-];
+async function allEvents(): Promise<Event[]> {
+  return (await getTable("Events")).map((r) => r.fields as Event);
+}
 
 export async function getEvents() {
-  const events: Event[] = [];
-  await base("Events")
-    .select({
-      fields: [
-        ...eventFields,
-        ...(CONSTS.MULTIPLE_EVENTS ? fieldsIfMultipleEvents : [])
-      ],
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        if (record.fields.Start && record.fields.End) {
-          events.push(record.fields);
-        }
-      });
-      fetchNextPage();
-    });
-  return events;
+  return (await allEvents()).filter((e) => e.Start && e.End);
 }
 
 export async function getEventByName(name: string) {
-  const events: Event[] = [];
-  await base("Events")
-    .select({
-      fields: [
-        ...eventFields,
-        ...(CONSTS.MULTIPLE_EVENTS ? fieldsIfMultipleEvents : [])
-      ],
-      filterByFormula: `{Name} = "${name}"`,
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        events.push(record.fields);
-      });
-      fetchNextPage();
-    });
-  return events[0];
+  return (await allEvents()).find((e) => e.Name === name) as Event;
 }

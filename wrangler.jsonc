@@ -9,10 +9,14 @@
     "binding": "ASSETS"
   },
   "vars": {
-    "AIRTABLE_BASE_ID": "appnUhmGRDs5DBARP"
+    "AIRTABLE_BASE_ID": "app8LkkC6jokb7WoN"
   },
   // AIRTABLE_API_KEY is a secret: set it with `npx wrangler secret put AIRTABLE_API_KEY`
   // or in the Cloudflare dashboard (Worker > Settings > Variables and Secrets).
+  // Shared cache of Airtable tables (see db/db.ts).
+  "kv_namespaces": [
+    { "binding": "AIRTABLE_CACHE", "id": "ff294f8574564a118b51e909d8bff225" }
+  ],
   "workers_dev": true,
   // Custom domain schedule.rationalistmegameetup.com is attached in the Cloudflare
   // dashboard (Worker > Settings > Domains & Routes).

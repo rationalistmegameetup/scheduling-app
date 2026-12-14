@@ -4,7 +4,8 @@ import { Guest } from "@/db/guests";
 import { Session, getSessions } from "@/db/sessions";
 import { DateTime } from "luxon";
 import { CONSTS } from "@/utils/constants";
-import { base } from "@/db/db";
+import { AirtableUnavailableError, createRecords, invalidate } from "@/db/db";
+import { unavailableResponse } from "@/utils/errors";
 
 type SessionParams = {
   title: string;
@@ -66,7 +67,7 @@ export async function POST(req: Request) {
   console.log("Creating session:", session);
 
   try {
-    const existingSessions = await getSessions();
+    const existingSessions = await getSessions({ fresh: true });
     const sessionValid = validateSession(session, existingSessions);
 
     if (!sessionValid) {
@@ -87,16 +88,14 @@ export async function POST(req: Request) {
       );
     }
 
-    const records = await base("Sessions").create([
-      {
-        fields: session,
-      },
-    ]);
+    const records = await createRecords("Sessions", [{ fields: session }]);
+    await invalidate("Sessions");
 
-    console.log("Session created successfully:", records.map((r: any) => r.getId()));
+    console.log("Session created successfully:", records.map((r) => r.id));
     return Response.json({ success: true });
   } catch (err) {
     console.error("Error creating session:", err);
+    if (err instanceof AirtableUnavailableError) return unavailableResponse();
     return new Response(
       JSON.stringify({
         error: "Failed to create session",

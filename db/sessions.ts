@@ -1,4 +1,4 @@
-import { base } from "./db";
+import { AirtableRecord, fetchTable, getTable } from "./db";
 import { CONSTS } from "@/utils/constants";
 
 export type Session = {
@@ -15,62 +15,43 @@ export type Session = {
   Capacity: number;
   "Num RSVPs": number;
 };
-export async function getSessions() {
-  const sessions: Session[] = [];
-  await base("Sessions")
-    .select({
-      fields: [
-        "Title",
-        "Description",
-        "Start time",
-        "End time",
-        "Hosts",
-        "Host name",
-        "Host email",
-        "Location",
-        "Location name",
-        "Capacity",
-        "Num RSVPs",
-      ],
-      filterByFormula: `AND({Start time}, {End time}, {Location})`,
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        sessions.push({ ...record.fields, ID: record.id });
-      });
-      fetchNextPage();
-    });
-  return sessions;
+const FIELDS = [
+  "Title",
+  "Description",
+  "Start time",
+  "End time",
+  "Hosts",
+  "Host name",
+  "Host email",
+  "Location",
+  "Location name",
+  "Capacity",
+  "Num RSVPs",
+];
+
+const toSession = (r: AirtableRecord) =>
+  ({
+    ...Object.fromEntries(FIELDS.filter((k) => k in r.fields).map((k) => [k, r.fields[k]])),
+    ID: r.id,
+  }) as Session;
+
+const isScheduled = (r: AirtableRecord) =>
+  !!(r.fields["Start time"] && r.fields["End time"] && (r.fields.Location || []).length);
+
+/** Scheduled sessions. `fresh` skips the cache (for checking clashes before a write). */
+export async function getSessions(options: { fresh?: boolean } = {}) {
+  const records = options.fresh ? await fetchTable("Sessions") : await getTable("Sessions");
+  return records.filter(isScheduled).map(toSession);
 }
 
 export async function getSessionsByEvent(eventName: string) {
-  const sessions: Session[] = [];
-  const isScheduledFilter = "AND({Start time}, {End time}, {Location})";
-  const filterFormula = CONSTS.MULTIPLE_EVENTS
-    ? `AND({Event name} = "${eventName}", ${isScheduledFilter})`
-    : isScheduledFilter;
-  await base("Sessions")
-    .select({
-      fields: [
-        "Title",
-        "Description",
-        "Start time",
-        "End time",
-        "Hosts",
-        "Host name",
-        "Host email",
-        "Location",
-        "Location name",
-        "Capacity",
-        "Num RSVPs",
-      ],
-      filterByFormula: filterFormula,
-    })
-    .eachPage(function page(records: any, fetchNextPage: any) {
-      records.forEach(function (record: any) {
-        sessions.push({ ...record.fields, ID: record.id });
-      });
-      fetchNextPage();
-    });
-  return sessions;
+  const records = await getTable("Sessions");
+  return records
+    .filter(isScheduled)
+    .filter(
+      (r) =>
+        !CONSTS.MULTIPLE_EVENTS ||
+        ([] as string[]).concat(r.fields["Event name"] || []).includes(eventName)
+    )
+    .map(toSession);
 }

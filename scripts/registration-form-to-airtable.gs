@@ -7,7 +7,7 @@
  *     contents with this file and save.
  *  2. Project Settings (gear icon) -> Script properties -> Add property:
  *       AIRTABLE_TOKEN = an Airtable personal access token with the
- *       data.records:read and data.records:write scopes on base appnUhmGRDs5DBARP.
+ *       data.records:read and data.records:write scopes on base app8LkkC6jokb7WoN.
  *  3. In the editor, choose the `install` function and click Run. Approve the
  *     permissions prompt. This copies every existing response into Guests and
  *     sets up a trigger so each new (or edited) response is copied automatically.
@@ -20,7 +20,7 @@
  * duplicate. Removing a form response does not remove the guest from Airtable.
  */
 
-const AIRTABLE_BASE_ID = 'appnUhmGRDs5DBARP';
+const AIRTABLE_BASE_ID = 'app8LkkC6jokb7WoN';
 const GUESTS_TABLE = 'Guests';
 
 // Question titles on the "ECRM Registration 2026" form. Respondent emails are
