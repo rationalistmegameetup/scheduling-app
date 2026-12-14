@@ -14,13 +14,15 @@
  * by <buyer>". A single bunk whose buyer didn't tick a room is taken to be the
  * buyer's own. Comped rooms go to the email on the Comped tickets tab.
  *
- * Rooming preferences are every form question whose title mentions rooms,
- * roommates, bunks, beds, sleeping or snoring (other than the "registering
- * for" question). Change ROOMING_QUESTION_PATTERN if that picks up too much or
- * too little.
+ * Rooming preferences are the answers to the form's "Megameetup Overnight"
+ * questions, matched by the first line of their titles (ROOMING_QUESTIONS).
  */
 
-const ROOMING_QUESTION_PATTERN = /room|bunk|\bbed|sleep|snor/i;
+const ROOMING_QUESTIONS = [
+  'Requested roommates',
+  'Coed vs Segregated',
+  'Noise and Late Night Preferences',
+];
 
 function roomKind_(productName) {
   const n = normalize(productName);
@@ -32,9 +34,12 @@ function roomKind_(productName) {
 function roomingPreferences_(reg) {
   if (!reg || !reg.answers) return [];
   return Object.keys(reg.answers)
-    .filter((title) => normalize(title) !== normalize(REGISTERING_FOR_QUESTION))
-    .filter((title) => ROOMING_QUESTION_PATTERN.test(title))
-    .map((title) => title.split('\n')[0].trim() + ': ' + reg.answers[title]);
+    .map((title) => ({ title, label: title.split('\n')[0].trim() }))
+    .filter((q) => ROOMING_QUESTIONS.some((r) => normalize(r) === normalize(q.label)))
+    .sort((a, b) =>
+      ROOMING_QUESTIONS.findIndex((r) => normalize(r) === normalize(a.label)) -
+      ROOMING_QUESTIONS.findIndex((r) => normalize(r) === normalize(b.label)))
+    .map((q) => q.label + ': ' + reg.answers[q.title]);
 }
 
 function logBunkHolders() {
