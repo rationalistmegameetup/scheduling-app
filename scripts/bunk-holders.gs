@@ -4,7 +4,7 @@
  * they haven't registered. Run `logBunkHolders` and read the execution log.
  *
  * Lives in the same Apps Script project as ticket-discrepancy-report.gs and
- * room-list.gs, and uses their helpers and settings: the SHOPROCKET_SECRET_KEY
+ * uses its helpers and settings (it doesn't need room-list.gs): the SHOPROCKET_SECRET_KEY
  * and REPORT_SPREADSHEET_ID script properties, and the spreadsheet's Matching
  * emails, Behalf, Comped tickets and Canceled registrations tabs.
  *
@@ -27,9 +27,15 @@ const ROOMING_QUESTIONS = [
   'Noise and Late Night Preferences',
 ];
 
+// Kept here (not shared with room-list.gs) so this file works on its own.
+function isPrivateRoomProduct_(productName) {
+  const n = normalize(productName);
+  return n.includes('yourself') || n.includes('private') || n.includes('entire room');
+}
+
 function roomKind_(productName) {
   const n = normalize(productName);
-  if (isPrivateRoom_(productName)) return 'Room to themself';
+  if (isPrivateRoomProduct_(productName)) return 'Room to themself';
   const m = n.match(/one of (\d+)/);
   return m ? 'One of ' + m[1] : productName;
 }
