@@ -4,11 +4,11 @@
  * they haven't registered. Run `logBunkHolders` and read the execution log.
  *
  * Lives in the same Apps Script project as ticket-discrepancy-report.gs and
- * uses its helpers and settings (it doesn't need room-list.gs): the SHOPROCKET_SECRET_KEY
+ * uses its helpers and settings: the SHOPROCKET_SECRET_KEY
  * and REPORT_SPREADSHEET_ID script properties, and the spreadsheet's Matching
  * emails, Behalf, Comped tickets and Canceled registrations tabs.
  *
- * Bunks on an order go to people the same way as in room-list.gs: the buyer
+ * Bunks on an order go to people in this order: the buyer
  * (if they registered for a room), then people the Behalf tab says they bought
  * for, then a plus-one named on a room registrant's form, then "unknown, bought
  * by <buyer>". A single bunk whose buyer didn't tick a room is taken to be the
@@ -27,7 +27,7 @@ const ROOMING_QUESTIONS = [
   'Noise and Late Night Preferences',
 ];
 
-// Kept here (not shared with room-list.gs) so this file works on its own.
+// Whether a room product is a whole room to oneself.
 function isPrivateRoomProduct_(productName) {
   const n = normalize(productName);
   return n.includes('yourself') || n.includes('private') || n.includes('entire room');
