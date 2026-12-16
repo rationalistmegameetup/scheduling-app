@@ -12,6 +12,12 @@
  * applied; one person per ticket). A ticket nobody can be matched to (e.g. a
  * second ticket for someone who didn't register) gets no row, but is counted.
  */
+// Names to show differently on the sheet: name as found -> name to show.
+const ATTENDEE_NAME_FIXES = {
+  'Alexander Maldonado': 'Alex Maldonado',
+  'Sofia (we are both attending)': 'Sofia',
+};
+
 function writeAttendees() {
   const ss = reportSpreadsheet_();
   const canonical = loadMatchingEmails_(ss);
@@ -57,7 +63,7 @@ function writeAttendees() {
     people.forEach((p) => {
       const m = p.M || p.wantM; // registering for Megameetup counts even without a ticket
       if (!p.S && !m) return;
-      rows.push([p.name, p.S && m ? 'Both' : p.S ? 'Solstice' : 'Megameetup']);
+      rows.push([ATTENDEE_NAME_FIXES[p.name.trim()] || p.name, p.S && m ? 'Both' : p.S ? 'Solstice' : 'Megameetup']);
     });
 
     // Tickets left over belong to people we can't name.
