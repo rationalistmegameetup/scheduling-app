@@ -200,12 +200,20 @@ function fetchOrders_() {
       let status = String(order.paymentStatus || '').toLowerCase();
       let refundUnresolved = false;
       if (partlyRefunded) {
-        const remaining = withoutRefundedUnits_(lines, refundedAmount_(order));
-        if (remaining) {
-          lines = remaining; // the refund matched whole tickets: count the rest as paid
+        const lineTotal = lines.reduce((sum, l) => sum + l.quantity * (l.unitPrice || 0), 0);
+        const netPaid = paidAmount_(order) - refundedAmount_(order);
+        if (netPaid >= Math.min(lineTotal, Number(order.total) || lineTotal)) {
+          // Shoprocket already took the refunded tickets off the order (as it
+          // does when you refund items), so what's left is fully paid.
           status = 'paid';
         } else {
-          refundUnresolved = true;
+          const remaining = withoutRefundedUnits_(lines, lineTotal - netPaid);
+          if (remaining) {
+            lines = remaining; // the refund matched whole tickets: count the rest as paid
+            status = 'paid';
+          } else {
+            refundUnresolved = true;
+          }
         }
       }
       return {
@@ -217,6 +225,13 @@ function fetchOrders_() {
         items: lines.filter((l) => l.quantity > 0).map((l) => ({ name: l.name, quantity: l.quantity })),
       };
     });
+}
+
+// Total successfully charged on an order, in minor units (cents).
+function paidAmount_(order) {
+  return (order.payments || [])
+    .filter((p) => p.kind === 'charge' && p.status === 'succeeded')
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
 }
 
 // Total successfully refunded on an order, in minor units (cents).
