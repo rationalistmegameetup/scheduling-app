@@ -187,18 +187,73 @@ function fetchOrders_() {
       // full order only when the preview is missing or shorter than the order.
       let order = summary;
       let items = summary.itemsPreview;
-      if (!Array.isArray(items) || (summary.lineCount && items.length < summary.lineCount)) {
+      const partlyRefunded = String(summary.paymentStatus || '').toLowerCase() === 'partially_refunded';
+      if (partlyRefunded || !Array.isArray(items) || (summary.lineCount && items.length < summary.lineCount)) {
         order = shoprocketGet_('/orders/' + encodeURIComponent(summary.id), {}).body.data || summary;
         items = order.items || summary.itemsPreview || [];
       }
+      let lines = items.map((item) => ({
+        name: String(item.name || ''),
+        quantity: Number(item.quantity) || 1,
+        unitPrice: Number(item.unitPrice),
+      }));
+      let status = String(order.paymentStatus || '').toLowerCase();
+      let refundUnresolved = false;
+      if (partlyRefunded) {
+        const remaining = withoutRefundedUnits_(lines, refundedAmount_(order));
+        if (remaining) {
+          lines = remaining; // the refund matched whole tickets: count the rest as paid
+          status = 'paid';
+        } else {
+          refundUnresolved = true;
+        }
+      }
       return {
         number: '#' + String(order.orderNumber || order.id).replace(/^#/, ''),
-        status: String(order.paymentStatus || '').toLowerCase(),
+        status,
+        refundUnresolved,
         name: String(order.customerName || '').trim(),
         rawEmail: String(order.email || summary.email || '').trim().toLowerCase(),
-        items: items.map((item) => ({ name: String(item.name || ''), quantity: Number(item.quantity) || 1 })),
+        items: lines.filter((l) => l.quantity > 0).map((l) => ({ name: l.name, quantity: l.quantity })),
       };
     });
+}
+
+// Total successfully refunded on an order, in minor units (cents).
+function refundedAmount_(order) {
+  return (order.payments || [])
+    .filter((p) => p.kind === 'refund' && p.status === 'succeeded')
+    .reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+}
+
+// Works out which tickets a partial refund covered, by finding units whose
+// prices add up exactly to the refunded amount. Returns the lines with those
+// units taken off, or null when nothing matches, or when matches disagree on
+// which kinds of ticket were refunded (then the order is reported for checking
+// by hand).
+function withoutRefundedUnits_(lines, refunded) {
+  if (!refunded || lines.some((l) => !isFinite(l.unitPrice) || l.unitPrice <= 0)) return null;
+  const matches = [];
+  const take = lines.map(() => 0);
+  const search = (i, left) => {
+    if (matches.length >= 50) return;
+    if (left === 0) return void matches.push(take.slice());
+    if (i >= lines.length) return;
+    for (let n = 0; n <= lines[i].quantity && n * lines[i].unitPrice <= left; n++) {
+      take[i] = n;
+      search(i + 1, left - n * lines[i].unitPrice);
+    }
+    take[i] = 0;
+  };
+  search(0, refunded);
+  if (!matches.length) return null;
+  const kindsOf = (m) => {
+    const c = { S: 0, D: 0, O: 0, other: 0 };
+    m.forEach((n, j) => (c[kindOfProduct(lines[j].name) || 'other'] += n));
+    return JSON.stringify(c);
+  };
+  if (matches.some((m) => kindsOf(m) !== kindsOf(matches[0]))) return null;
+  return lines.map((l, i) => Object.assign({}, l, { quantity: l.quantity - matches[0][i] }));
 }
 
 // Payment statuses whose tickets don't count.
@@ -227,8 +282,15 @@ function loadPurchases_(canonical) {
         p.other.push(item.name);
       }
     });
-    p.orders.push({ number: o.number, status: o.status, counts: orderCounts, signature: itemKinds.sort().join(',') });
-    if (o.status && o.status !== 'paid') p.unpaid.push(o.number + ' (' + o.status + ')');
+    p.orders.push({
+      number: o.number, status: o.status, refundUnresolved: o.refundUnresolved,
+      counts: orderCounts, signature: itemKinds.sort().join(','),
+    });
+    if (o.refundUnresolved) {
+      p.unpaid.push(o.number + ' (partly refunded; couldn\'t tell which tickets, so all are counted)');
+    } else if (o.status && o.status !== 'paid') {
+      p.unpaid.push(o.number + ' (' + o.status + ')');
+    }
     byEmail.set(key, p);
   });
   return byEmail;
@@ -350,7 +412,7 @@ function compare_(registrations, purchases, behalf) {
     if (!regs.length) {
       buys.forEach((p) => {
         add(!p.email ? 'Order has no email' : p.orders.length ? 'Bought tickets, not registered' : 'Comped tickets, not registered',
-          p.counts.O ? 'Has a room: no rooming preferences on file.' : '', p);
+          '', p);
       });
     } else if (!buys.length) {
       regs.forEach((reg) => {
@@ -366,7 +428,9 @@ function compare_(registrations, purchases, behalf) {
       // as registering on behalf of / bringing.
       const people = (k) => regs.reduce((n, r) => n + (r.kinds.has(k) ? (r.onBehalf ? 2 : 1) : 0), 0);
       const plusOnes = regs.filter((r) => r.onBehalf).map((r) => r.onBehalf);
-      ['S', 'D', 'O'].forEach((k) => {
+      // Overnight registration has closed, so whether people ticked a room on the
+      // form no longer matters: only Solstice and day events are compared.
+      ['S', 'D'].forEach((k) => {
         const want = people(k);
         const have = dedupedCounts[k];
         if (want && !counts[k]) {
@@ -389,12 +453,6 @@ function compare_(registrations, purchases, behalf) {
     buys.forEach((p) => commonOrderIssues_(p).forEach((d) => add(d[0], d[1], regs.length ? null : p)));
   });
 
-  const order = (issue) =>
-    [
-      'Registered for', 'Bought Solstice', 'Bought Megameetup', 'Bought Overnight', 'Fewer ', 'Registered, no',
-      'More ', 'Possible duplicate', 'Payment', 'Room without', 'Bought tickets', 'Comped tickets', 'Order has',
-    ].findIndex((prefix) => issue.startsWith(prefix));
-  rows.sort((a, b) => order(a[0]) - order(b[0]) || String(a[1] || a[2]).localeCompare(String(b[1] || b[2])));
   return rows;
 }
 
@@ -578,10 +636,11 @@ function applyComps_(purchases, comps) {
     const p = purchases.get(email) ||
       { email, names: new Set(), aliases: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] };
     p.comped = c;
-    // A partly refunded order holding a ticket of a comped kind is taken to be
-    // one where that ticket was refunded and comped instead: count it once.
+    // A partly refunded order whose refund couldn't be matched to tickets, holding
+    // a ticket of a comped kind, is taken to be one where that ticket was
+    // refunded and comped instead: count it once.
     const left = { S: c.S, D: c.D, O: c.O };
-    p.orders.filter((o) => o.status === 'partially_refunded').forEach((o) => {
+    p.orders.filter((o) => o.refundUnresolved).forEach((o) => {
       let covered = false;
       ['S', 'D', 'O'].forEach((k) => {
         const n = Math.min(left[k], o.counts[k]);
@@ -687,7 +746,26 @@ function applyCancellations_(registrations, purchases, canceled) {
   return rows;
 }
 
+// Order of issue types in the report; within a type, rows go by name.
+const ISSUE_ORDER = [
+  'Registered for Solstice', 'Registered for Megameetup', 'Bought Megameetup', 'Fewer Solstice', 'Fewer Megameetup',
+  'More Solstice', 'More Megameetup', 'Registered, no order', 'Room without', 'Possible duplicate', 'Payment',
+  'Canceled registration still', 'Bought tickets', 'Comped tickets, not', 'Order has',
+  'Comped tickets row', 'Canceled registrations row',
+];
+
+function sortRows_(rows) {
+  const rank = (issue) => {
+    const i = ISSUE_ORDER.findIndex((prefix) => issue.startsWith(prefix));
+    return i < 0 ? ISSUE_ORDER.length : i;
+  };
+  const name = (r) => String(r[1] || r[2] || r[3]).toLowerCase();
+  return rows.slice().sort((a, b) =>
+    rank(a[0]) - rank(b[0]) || a[0].localeCompare(b[0]) || name(a).localeCompare(name(b)));
+}
+
 function writeReport_(ss, rows) {
+  rows = sortRows_(rows);
   const sheet = ss.getSheetByName('Discrepancies') || ss.insertSheet('Discrepancies', 0);
   sheet.clearContents();
   const header = ['Issue', 'Name on form', 'Name on order', 'Email', 'Registered for', 'Bought (paid) or comped', 'Orders', 'Details'];

@@ -69,7 +69,7 @@ function logBunkHolders() {
       if (kindOfProduct(item.name) !== 'O') return;
       const b = buyers.get(email) || { email, name: o.name, rooms: [] };
       for (let i = 0; i < item.quantity; i++) {
-        b.rooms.push({ kind: roomKind_(item.name), order: o.number, partlyRefunded: o.status === 'partially_refunded' });
+        b.rooms.push({ kind: roomKind_(item.name), order: o.number, partlyRefunded: !!o.refundUnresolved });
       }
       if (!b.name) b.name = o.name;
       buyers.set(email, b);
