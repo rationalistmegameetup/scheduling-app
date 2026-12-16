@@ -1,7 +1,10 @@
 /**
- * Writes an "Attendees" tab to the report spreadsheet (Name, Attending) and logs
+ * Writes a separate "ECRM attendees" spreadsheet (Name, Attending) and logs
  * how many people are coming to Solstice only, Megameetup only, and both. Run
  * `writeAttendees`. Uses helpers from ticket-discrepancy-report.gs.
+ *
+ * The first run creates the spreadsheet in your Drive and remembers it in the
+ * ATTENDEES_SPREADSHEET_ID script property; later runs overwrite it.
  *
  * An attendee has a Solstice ticket, has a Megameetup ticket, or registered for
  * Megameetup. People are matched to tickets the same way as in the report
@@ -65,7 +68,9 @@ function writeAttendees() {
   });
 
   rows.sort((a, b) => a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
-  const sheet = ss.getSheetByName('Attendees') || ss.insertSheet('Attendees');
+  const out = attendeesSpreadsheet_();
+  const sheet = out.getSheets()[0];
+  sheet.setName('Attendees');
   sheet.clearContents();
   sheet.getRange(1, 1, 1, 2).setValues([['Name', 'Attending']]).setFontWeight('bold');
   if (rows.length) sheet.getRange(2, 1, rows.length, 2).setValues(rows);
@@ -73,7 +78,23 @@ function writeAttendees() {
 
   const total = { Solstice: unnamed.Solstice, Megameetup: unnamed.Megameetup, Both: unnamed.Both };
   rows.forEach((r) => total[r[1]]++);
+  Logger.log('Attendees spreadsheet: ' + out.getUrl());
   ['Solstice', 'Megameetup', 'Both'].forEach((k) => {
     Logger.log(k + ': ' + total[k] + (unnamed[k] ? ' (' + unnamed[k] + ' without a name, so not on the sheet)' : ''));
   });
+}
+
+function attendeesSpreadsheet_() {
+  const props = PropertiesService.getScriptProperties();
+  const id = props.getProperty('ATTENDEES_SPREADSHEET_ID');
+  if (id) {
+    try {
+      return SpreadsheetApp.openById(id);
+    } catch (err) {
+      // Deleted or inaccessible: make a new one.
+    }
+  }
+  const ss = SpreadsheetApp.create('ECRM attendees');
+  props.setProperty('ATTENDEES_SPREADSHEET_ID', ss.getId());
+  return ss;
 }
