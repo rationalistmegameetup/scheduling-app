@@ -1,13 +1,15 @@
 /**
- * Writes a separate "ECRM attendees" spreadsheet (Name, Attending) and logs
- * how many people are coming to Solstice only, Megameetup only, and both. Run
+ * Writes a separate "ECRM attendees" spreadsheet (Name, Megameetup, Solstice)
+ * and logs how many people are coming on Saturday, on Sunday, and to Solstice. Run
  * `writeAttendees`. Uses helpers from ticket-discrepancy-report.gs.
  *
  * The first run creates the spreadsheet in your Drive and remembers it in the
  * ATTENDEES_SPREADSHEET_ID script property; later runs overwrite it.
  *
  * An attendee has a Solstice ticket, has a Megameetup ticket, or registered for
- * Megameetup. People are matched to tickets the same way as in the report
+ * Megameetup. Megameetup is "full", "saturday", "sunday" or "None"; someone who
+ * registered for Megameetup but has no Megameetup ticket is taken as "full".
+ * Solstice is "True" or "False". People are matched to tickets the same way as in the report
  * (Behalf, Matching emails, Comped tickets and Canceled registrations tabs
  * applied; one person per ticket). A ticket nobody can be matched to (e.g. a
  * second ticket for someone who didn't register) gets no row, but is counted.
@@ -29,17 +31,35 @@ function writeAttendees() {
   applyCancellations_(registrations, purchases, removeCanceledKinds_(registrations, canceled.byEmail));
 
   const rows = [];
-  const unnamed = { Solstice: 0, Megameetup: 0, Both: 0 };
+  const totals = { saturday: 0, sunday: 0, solstice: 0 };
+  const unnamed = { saturday: 0, sunday: 0, solstice: 0 };
+  const tally = (t, day, solstice) => {
+    if (day === 'full' || day === 'saturday') t.saturday++;
+    if (day === 'full' || day === 'sunday') t.sunday++;
+    if (solstice) t.solstice++;
+  };
 
   parties_(registrations, purchases, behalf).forEach((emails) => {
     const regs = emails.map((e) => registrations.get(e)).filter(Boolean);
     const buys = emails.map((e) => purchases.get(e)).filter(Boolean);
-    const counts = { S: 0, D: 0 };
+
+    // Tickets in this party: Solstice count, and Megameetup tickets by day
+    // (a repeat of an earlier identical order counts once, as in the report).
+    let solsticeLeft = 0;
+    const days = []; // 'full' | 'saturday' | 'sunday', one per Megameetup ticket
     buys.forEach((p) => {
-      const c = countsWithoutDuplicates_(p);
-      counts.S += c.S;
-      counts.D += c.D;
+      solsticeLeft += countsWithoutDuplicates_(p).S;
+      const seen = new Set();
+      p.orders.forEach((o) => {
+        if (o.signature && seen.has(o.signature)) return;
+        seen.add(o.signature);
+        ['full', 'saturday', 'sunday'].forEach((d) => {
+          for (let i = 0; i < ((o.days || {})[d] || 0); i++) days.push(d);
+        });
+      });
+      for (let i = 0; i < ((p.comped || {}).D || 0); i++) days.push('full');
     });
+    days.sort((a, b) => ['full', 'saturday', 'sunday'].indexOf(a) - ['full', 'saturday', 'sunday'].indexOf(b));
 
     // The people we know by name: registrants and the plus-ones they named, or
     // if nobody in the party registered, the buyers.
@@ -51,26 +71,28 @@ function writeAttendees() {
       : buys.filter((p) => p.names.size).map((p) => ({ name: Array.from(p.names)[0], wantS: false, wantM: false }));
 
     // Hand out tickets: first to people who registered for that event, then to anyone else.
-    let sLeft = counts.S;
-    let dLeft = counts.D;
     people.filter((p) => p.wantS).concat(people.filter((p) => !p.wantS)).forEach((p) => {
-      if (sLeft > 0) { p.S = true; sLeft--; }
+      if (solsticeLeft > 0) { p.solstice = true; solsticeLeft--; }
     });
     people.filter((p) => p.wantM).concat(people.filter((p) => !p.wantM)).forEach((p) => {
-      if (dLeft > 0) { p.M = true; dLeft--; }
+      if (days.length) p.day = days.shift();
     });
 
     people.forEach((p) => {
-      const m = p.M || p.wantM; // registering for Megameetup counts even without a ticket
-      if (!p.S && !m) return;
-      rows.push([ATTENDEE_NAME_FIXES[p.name.trim()] || p.name, p.S && m ? 'Both' : p.S ? 'Solstice' : 'Megameetup']);
+      const day = p.day || (p.wantM ? 'full' : 'None'); // registered without a ticket: assume both days
+      if (!p.solstice && day === 'None') return;
+      rows.push([ATTENDEE_NAME_FIXES[p.name.trim()] || p.name, day, p.solstice ? 'True' : 'False']);
+      tally(totals, day, p.solstice);
     });
 
-    // Tickets left over belong to people we can't name.
-    const both = Math.min(sLeft, dLeft);
-    unnamed.Both += both;
-    unnamed.Solstice += sLeft - both;
-    unnamed.Megameetup += dLeft - both;
+    // Tickets left over belong to people we can't name; count them anyway.
+    while (days.length || solsticeLeft > 0) {
+      const day = days.shift() || 'None';
+      const solstice = solsticeLeft > 0;
+      if (solstice) solsticeLeft--;
+      tally(totals, day, solstice);
+      tally(unnamed, day, solstice);
+    }
   });
 
   rows.sort((a, b) => a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
@@ -78,16 +100,16 @@ function writeAttendees() {
   const sheet = out.getSheets()[0];
   sheet.setName('Attendees');
   sheet.clearContents();
-  sheet.getRange(1, 1, 1, 2).setValues([['Name', 'Attending']]).setFontWeight('bold');
-  if (rows.length) sheet.getRange(2, 1, rows.length, 2).setValues(rows);
+  sheet.getRange(1, 1, 1, 3).setValues([['Name', 'Megameetup', 'Solstice']]).setFontWeight('bold');
+  if (rows.length) sheet.getRange(2, 1, rows.length, 3).setValues(rows);
   sheet.setFrozenRows(1);
 
-  const total = { Solstice: unnamed.Solstice, Megameetup: unnamed.Megameetup, Both: unnamed.Both };
-  rows.forEach((r) => total[r[1]]++);
   Logger.log('Attendees spreadsheet: ' + out.getUrl());
-  ['Solstice', 'Megameetup', 'Both'].forEach((k) => {
-    Logger.log(k + ': ' + total[k] + (unnamed[k] ? ' (' + unnamed[k] + ' without a name, so not on the sheet)' : ''));
-  });
+  const line = (label, k) =>
+    label + ': ' + totals[k] + (unnamed[k] ? ' (incl. ' + unnamed[k] + ' without a name, so not on the sheet)' : '');
+  Logger.log(line('Saturday Megameetup', 'saturday'));
+  Logger.log(line('Sunday Megameetup', 'sunday'));
+  Logger.log(line('Solstice', 'solstice'));
 }
 
 function attendeesSpreadsheet_() {

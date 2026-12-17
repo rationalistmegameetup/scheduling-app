@@ -194,6 +194,7 @@ function fetchOrders_() {
       }
       let lines = items.map((item) => ({
         name: String(item.name || ''),
+        variantName: String(item.variantName || ''),
         quantity: Number(item.quantity) || 1,
         unitPrice: Number(item.unitPrice),
       }));
@@ -222,7 +223,7 @@ function fetchOrders_() {
         refundUnresolved,
         name: String(order.customerName || '').trim(),
         rawEmail: String(order.email || summary.email || '').trim().toLowerCase(),
-        items: lines.filter((l) => l.quantity > 0).map((l) => ({ name: l.name, quantity: l.quantity })),
+        items: lines.filter((l) => l.quantity > 0).map((l) => ({ name: l.name, variantName: l.variantName, quantity: l.quantity })),
       };
     });
 }
@@ -274,6 +275,14 @@ function withoutRefundedUnits_(lines, refunded) {
 // Payment statuses whose tickets don't count.
 const VOID_STATUSES = ['refunded', 'cancelled', 'failed'];
 
+// Which days a Megameetup ticket covers: 'saturday', 'sunday' or 'full'.
+function megameetupDay_(item) {
+  const v = normalize(item.variantName + ' ' + item.name);
+  if (v.includes('saturday')) return 'saturday';
+  if (v.includes('sunday')) return 'sunday';
+  return 'full';
+}
+
 function loadPurchases_(canonical) {
   const byEmail = new Map();
   fetchOrders_().forEach((o) => {
@@ -285,6 +294,7 @@ function loadPurchases_(canonical) {
 
     const itemKinds = [];
     const orderCounts = { S: 0, D: 0, O: 0 };
+    const orderDays = { full: 0, saturday: 0, sunday: 0 }; // Megameetup tickets by day
     o.items.forEach((item) => {
       const kind = kindOfProduct(item.name);
       if (kind) {
@@ -292,6 +302,7 @@ function loadPurchases_(canonical) {
         if (!VOID_STATUSES.includes(o.status)) {
           p.counts[kind] += item.quantity;
           orderCounts[kind] += item.quantity;
+          if (kind === 'D') orderDays[megameetupDay_(item)] += item.quantity;
         }
       } else {
         p.other.push(item.name);
@@ -299,7 +310,7 @@ function loadPurchases_(canonical) {
     });
     p.orders.push({
       number: o.number, status: o.status, refundUnresolved: o.refundUnresolved,
-      counts: orderCounts, signature: itemKinds.sort().join(','),
+      counts: orderCounts, days: orderDays, signature: itemKinds.sort().join(','),
     });
     if (o.refundUnresolved) {
       p.unpaid.push(o.number + ' (partly refunded; couldn\'t tell which tickets, so all are counted)');
