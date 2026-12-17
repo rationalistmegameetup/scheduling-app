@@ -98,7 +98,11 @@ function runReport() {
     'Canceled registrations row not understood', '', '', x.email, '', '', '',
     'Row ' + x.row + ' of the Canceled registrations tab: "' + x.what + '". Write it like "Solstice" or "Solstice, Overnight room", or leave it blank if they canceled everything.',
   ]).concat(applyCancellations_(registrations, purchases, fullyCanceled));
-  const rows = compProblems.concat(cancelRows, compare_(registrations, purchases, behalf));
+  const additionalRows = registrations.additionalProblems.map((x) => [
+    'Additional registrations row not understood', '', '', x.email, '', '', '',
+    'Row ' + x.row + ' of the Additional registrations tab: "' + x.what + '". It needs an email address, and what they\'re registered for written like "Solstice, Megameetup day events".',
+  ]);
+  const rows = compProblems.concat(additionalRows, cancelRows, compare_(registrations, purchases, behalf));
   writeReport_(ss, rows);
 }
 
@@ -113,6 +117,9 @@ function installDailyReport() {
 
 // ---------- Google Form ----------
 
+// Registrations from the form, plus the "Additional registrations" tab. Rows of
+// that tab that can't be read are listed in the returned map's
+// `additionalProblems` property.
 function loadRegistrations_(canonical) {
   const byEmail = new Map();
   FormApp.getActiveForm().getResponses().forEach((response) => {
@@ -154,6 +161,7 @@ function loadRegistrations_(canonical) {
       responses: (prev ? prev.responses : 0) + 1,
     });
   });
+  addAdditionalRegistrations_(byEmail, canonical);
   return byEmail;
 }
 
@@ -161,6 +169,48 @@ function loadRegistrations_(canonical) {
 
 // Every live, non-test, non-cancelled order since ORDERS_SINCE, with its items:
 // [{ number, status, name, rawEmail, items: [{ name, quantity }] }].
+// Reads the "Additional registrations" tab (people registered by hand rather
+// than through the form): a name, an email address, and what they're registered
+// for, written like the report's ticket column ("Solstice, Megameetup day
+// events"). The third column is read whatever its heading. Entries are merged
+// into `byEmail` like an extra form response.
+function addAdditionalRegistrations_(byEmail, canonical) {
+  byEmail.additionalProblems = [];
+  const sheet = reportSpreadsheet_().getSheetByName('Additional registrations');
+  if (!sheet || sheet.getLastRow() < 2) return;
+  const values = sheet.getDataRange().getValues();
+  const header = values[0].map(normalize);
+  const emailCol = header.findIndex((h) => h.includes('email'));
+  const nameCol = header.findIndex((h, i) => i !== emailCol && h.includes('name'));
+  const whatCol = header.findIndex((h, i) => i !== emailCol && i !== nameCol && h);
+  if (emailCol < 0 || whatCol < 0) {
+    throw new Error('The Additional registrations tab needs "Name", "Email address" and "Registered for" columns in its first row.');
+  }
+  values.slice(1).forEach((row, i) => {
+    const rawEmail = String(row[emailCol] || '').trim().toLowerCase();
+    const name = nameCol >= 0 ? String(row[nameCol] || '').trim() : '';
+    const what = String(row[whatCol] || '').trim();
+    if (!rawEmail && !name && !what) return;
+    const counts = what ? parseTicketList_(what) : null;
+    if (!rawEmail || !counts) {
+      byEmail.additionalProblems.push({ row: i + 2, email: rawEmail, what });
+      return;
+    }
+    const email = canonical(rawEmail);
+    const prev = byEmail.get(email);
+    const kinds = new Set(['S', 'D', 'O'].filter((k) => counts[k]));
+    if (prev) prev.kinds.forEach((k) => kinds.add(k));
+    byEmail.set(email, {
+      email,
+      name: (prev && prev.name) || name || email,
+      kinds,
+      onBehalf: prev ? prev.onBehalf : '',
+      answers: prev ? prev.answers : {},
+      responses: (prev ? prev.responses : 0) + 1,
+    });
+  });
+}
+
 function fetchOrders_() {
   const orders = [];
   for (let page = 1; ; page++) {
@@ -543,6 +593,8 @@ function reportSpreadsheet_() {
   matching.getRange(1, 1, 1, 2).setValues([['Canonical', 'Other']]).setFontWeight('bold');
   const comped = ss.insertSheet('Comped tickets');
   comped.getRange(1, 1, 1, 2).setValues([['Email address', 'Type']]).setFontWeight('bold');
+  const additional = ss.insertSheet('Additional registrations');
+  additional.getRange(1, 1, 1, 3).setValues([['Name', 'Email address', 'Registered for']]).setFontWeight('bold');
   const canceled = ss.insertSheet('Canceled registrations');
   canceled.getRange(1, 1, 1, 2).setValues([['Email address', 'No longer registered for']]).setFontWeight('bold');
   props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
@@ -777,7 +829,7 @@ const ISSUE_ORDER = [
   'Registered for Solstice', 'Registered for Megameetup', 'Bought Megameetup', 'Fewer Solstice', 'Fewer Megameetup',
   'More Solstice', 'More Megameetup', 'Registered, no order', 'Room without', 'Possible duplicate', 'Payment',
   'Canceled registration still', 'Bought tickets', 'Comped tickets, not', 'Order has',
-  'Comped tickets row', 'Canceled registrations row',
+  'Comped tickets row', 'Additional registrations row', 'Canceled registrations row',
 ];
 
 function sortRows_(rows) {

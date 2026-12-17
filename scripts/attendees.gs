@@ -6,10 +6,11 @@
  * The first run creates the spreadsheet in your Drive and remembers it in the
  * ATTENDEES_SPREADSHEET_ID script property; later runs overwrite it.
  *
- * An attendee has a Solstice ticket, has a Megameetup ticket, or registered for
- * Megameetup. Megameetup is "full", "saturday", "sunday" or "None"; someone who
+ * An attendee has a Solstice or Megameetup ticket, or registered for either.
+ * Megameetup is "full", "saturday", "sunday" or "None"; someone who
  * registered for Megameetup but has no Megameetup ticket is taken as "full".
- * Solstice is "True" or "False". People are matched to tickets the same way as in the report
+ * Solstice is "True" or "False": True for a Solstice ticket, or for having
+ * registered for Solstice (with or without a ticket). People are matched to tickets the same way as in the report
  * (Behalf, Matching emails, Comped tickets and Canceled registrations tabs
  * applied; one person per ticket). A ticket nobody can be matched to (e.g. a
  * second ticket for someone who didn't register) gets no row, but is counted.
@@ -80,9 +81,10 @@ function writeAttendees() {
 
     people.forEach((p) => {
       const day = p.day || (p.wantM ? 'full' : 'None'); // registered without a ticket: assume both days
-      if (!p.solstice && day === 'None') return;
-      rows.push([ATTENDEE_NAME_FIXES[p.name.trim()] || p.name, day, p.solstice ? 'True' : 'False']);
-      tally(totals, day, p.solstice);
+      if (!p.solstice && !p.wantS && day === 'None') return;
+      const solstice = !!(p.solstice || p.wantS); // a ticket, or registered for it
+      rows.push([ATTENDEE_NAME_FIXES[p.name.trim()] || p.name, day, solstice ? 'True' : 'False']);
+      tally(totals, day, solstice);
     });
 
     // Tickets left over belong to people we can't name; count them anyway.
