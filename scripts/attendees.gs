@@ -51,6 +51,31 @@ function writeAttendees() {
 }
 
 /**
+ * Logs the email addresses of everyone set to attend the Megameetup but not
+ * Solstice, by the same rules as the attendees sheet, ready to paste into an
+ * email's To or Bcc field. People with no email of their own (plus-ones named
+ * on someone else's form) are listed separately by name.
+ */
+function logMegameetupOnlyEmails() {
+  const ss = reportSpreadsheet_();
+  const canonical = loadMatchingEmails_(ss);
+  const registrations = loadRegistrations_(canonical);
+  const purchases = loadPurchases_(canonical);
+  const behalf = loadBehalf_(ss).map((b) => ({ forEmail: canonical(b.forEmail), byEmail: canonical(b.byEmail) }));
+  applyComps_(purchases, loadComps_(ss, canonical));
+  const canceled = loadCanceled_(ss, canonical);
+  applyCancellations_(registrations, purchases, removeCanceledKinds_(registrations, canceled.byEmail));
+
+  const people = attendeePeople_(registrations, purchases, behalf).people
+    .filter((p) => p.day !== 'None' && !p.solstice);
+  const emails = Array.from(new Set(people.map((p) => p.email).filter(Boolean))).sort();
+  const noEmail = people.filter((p) => !p.email).map((p) => p.name);
+  Logger.log(people.length + ' people attending Megameetup but not Solstice; ' + emails.length + ' email addresses:');
+  Logger.log(emails.join(', '));
+  if (noEmail.length) Logger.log('No email address (named on someone else\'s form): ' + noEmail.join(', '));
+}
+
+/**
  * The named attendees, from registrations and purchases that already have the
  * spreadsheet tabs applied: [{ name, email, day, solstice }], where day is
  * 'full', 'saturday', 'sunday' or 'None'. Also returns head counts (totals)
