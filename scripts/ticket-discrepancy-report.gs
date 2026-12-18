@@ -357,7 +357,8 @@ function loadPurchases_(canonical) {
     o.items.forEach((item) => {
       const kind = kindOfProduct(item.name);
       if (kind) {
-        itemKinds.push(item.quantity + kind);
+        // Variant included, so a Saturday ticket and a full ticket aren't taken for a duplicate.
+        itemKinds.push(item.quantity + kind + ':' + normalize(item.variantName || ''));
         if (!VOID_STATUSES.includes(o.status)) {
           p.counts[kind] += item.quantity;
           orderCounts[kind] += item.quantity;
