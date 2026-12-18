@@ -85,6 +85,7 @@ function attendeePeople_(registrations, purchases, behalf) {
   const out = [];
   const totals = { saturday: 0, sunday: 0, solstice: 0 };
   const unnamed = { saturday: 0, sunday: 0, solstice: 0 };
+  const unknown = []; // one per attendee we can't name: { day, solstice, tickets: [{ kind, buyer, order }] }
   const tally = (t, day, solstice) => {
     if (day === 'full' || day === 'saturday') t.saturday++;
     if (day === 'full' || day === 'sunday') t.sunday++;
@@ -95,23 +96,25 @@ function attendeePeople_(registrations, purchases, behalf) {
     const regs = emails.map((e) => registrations.get(e)).filter(Boolean);
     const buys = emails.map((e) => purchases.get(e)).filter(Boolean);
 
-    // Tickets in this party: Solstice count, and Megameetup tickets by day
-    // (a repeat of an earlier identical order counts once, as in the report).
-    let solsticeLeft = 0;
-    const days = []; // 'full' | 'saturday' | 'sunday', one per Megameetup ticket
+    // Tickets in this party, each with the order it came from (a repeat of an
+    // earlier identical order counts once, as in the report).
+    const solsticeTickets = [];
+    const days = []; // one per Megameetup ticket: { day: 'full' | 'saturday' | 'sunday', buyer, order }
     buys.forEach((p) => {
-      solsticeLeft += countsWithoutDuplicates_(p).S;
       const seen = new Set();
       p.orders.forEach((o) => {
         if (o.signature && seen.has(o.signature)) return;
         seen.add(o.signature);
+        for (let i = 0; i < o.counts.S; i++) solsticeTickets.push({ buyer: p, order: o.number });
         ['full', 'saturday', 'sunday'].forEach((d) => {
-          for (let i = 0; i < ((o.days || {})[d] || 0); i++) days.push(d);
+          for (let i = 0; i < ((o.days || {})[d] || 0); i++) days.push({ day: d, buyer: p, order: o.number });
         });
       });
-      for (let i = 0; i < ((p.comped || {}).D || 0); i++) days.push('full');
+      for (let i = 0; i < ((p.comped || {}).S || 0); i++) solsticeTickets.push({ buyer: p, order: 'comped' });
+      for (let i = 0; i < ((p.comped || {}).D || 0); i++) days.push({ day: 'full', buyer: p, order: 'comped' });
     });
-    days.sort((a, b) => ['full', 'saturday', 'sunday'].indexOf(a) - ['full', 'saturday', 'sunday'].indexOf(b));
+    const dayRank = (t) => ['full', 'saturday', 'sunday'].indexOf(t.day);
+    days.sort((a, b) => dayRank(a) - dayRank(b));
 
     // The people we know by name: registrants and the plus-ones they named, or
     // if nobody in the party registered, the buyers.
@@ -125,10 +128,10 @@ function attendeePeople_(registrations, purchases, behalf) {
 
     // Hand out tickets: first to people who registered for that event, then to anyone else.
     people.filter((p) => p.wantS).concat(people.filter((p) => !p.wantS)).forEach((p) => {
-      if (solsticeLeft > 0) { p.solstice = true; solsticeLeft--; }
+      if (solsticeTickets.length) { p.solstice = true; solsticeTickets.shift(); }
     });
     people.filter((p) => p.wantM).concat(people.filter((p) => !p.wantM)).forEach((p) => {
-      if (days.length) p.day = days.shift();
+      if (days.length) p.day = days.shift().day;
     });
 
     people.forEach((p) => {
@@ -140,15 +143,23 @@ function attendeePeople_(registrations, purchases, behalf) {
     });
 
     // Tickets left over belong to people we can't name; count them anyway.
-    while (days.length || solsticeLeft > 0) {
-      const day = days.shift() || 'None';
-      const solstice = solsticeLeft > 0;
-      if (solstice) solsticeLeft--;
+    while (days.length || solsticeTickets.length) {
+      const dayTicket = days.shift();
+      // Pair a leftover Solstice ticket from the same buyer if there is one.
+      let si = dayTicket ? solsticeTickets.findIndex((t) => t.buyer === dayTicket.buyer) : 0;
+      if (si < 0) si = 0;
+      const solsticeTicket = solsticeTickets.length ? solsticeTickets.splice(si, 1)[0] : null;
+      const day = dayTicket ? dayTicket.day : 'None';
+      const solstice = !!solsticeTicket;
       tally(totals, day, solstice);
       tally(unnamed, day, solstice);
+      unknown.push({ day, solstice, tickets: [
+        dayTicket && { kind: 'Megameetup', buyer: dayTicket.buyer, order: dayTicket.order },
+        solsticeTicket && { kind: 'Solstice', buyer: solsticeTicket.buyer, order: solsticeTicket.order },
+      ].filter(Boolean) });
     }
   });
-  return { people: out, totals, unnamed };
+  return { people: out, totals, unnamed, unknown };
 }
 
 /**
@@ -163,8 +174,7 @@ function attendeePeople_(registrations, purchases, behalf) {
 function badgeDiscrepancies_(registrations, purchases, behalf) {
   if (typeof BADGES === 'undefined') return [];
   const key = (n) => normalize(String(n || ''));
-  const dayLabel = (d) => (!d || d === 'None' ? 'no Megameetup' : d === 'full' ? 'Megameetup both days' : 'Megameetup ' + d + ' only');
-  const describe = (day, solstice) => dayLabel(day) + ', ' + (solstice ? 'Solstice' : 'no Solstice');
+  const describe = describeAttendance_;
 
   const badges = BADGES.map(([day, solstice, name, title]) =>
     ({ day: day || 'None', solstice: !!solstice, name, title }));
@@ -204,6 +214,38 @@ function badgeDiscrepancies_(registrations, purchases, behalf) {
     ]);
   });
   return rows;
+}
+
+function describeAttendance_(day, solstice) {
+  const dayLabel = !day || day === 'None' ? 'no Megameetup'
+    : day === 'full' ? 'Megameetup both days' : 'Megameetup ' + day + ' only';
+  return dayLabel + ', ' + (solstice ? 'Solstice' : 'no Solstice');
+}
+
+/**
+ * One discrepancy-report row per attendee we can't name: a ticket nobody in
+ * the buyer's party is registered or named for. Says which tickets they hold
+ * and who bought them.
+ */
+function unknownAttendeeRows_(registrations, purchases, behalf) {
+  const buyerName = (p) => Array.from(p.names)[0] || '';
+  return attendeePeople_(registrations, purchases, behalf).unknown.map((u) => {
+    const buyers = Array.from(new Set(u.tickets.map((t) => t.buyer)));
+    const what = u.tickets.map((t) => t.kind + ' ticket' +
+      (t.order === 'comped' ? ' (comped to ' : ' (bought by ') +
+      [buyerName(t.buyer), t.buyer.email].filter(Boolean).join(', ') +
+      (t.order === 'comped' ? ')' : ' in ' + t.order + ')'));
+    return [
+      'Attendee not known by name', '',
+      buyers.map(buyerName).filter(Boolean).join(', '),
+      buyers.map((b) => b.email).filter(Boolean).join(', '),
+      '',
+      describeAttendance_(u.day, u.solstice),
+      Array.from(new Set(u.tickets.map((t) => t.order).filter((o) => o !== 'comped'))).join(', '),
+      what.join('; ') + '. Nobody registered on the form or named as a plus-one holds ' +
+        (u.tickets.length > 1 ? 'these tickets.' : 'this ticket.'),
+    ];
+  });
 }
 
 function attendeesSpreadsheet_() {

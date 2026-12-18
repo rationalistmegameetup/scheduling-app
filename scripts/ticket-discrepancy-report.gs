@@ -105,7 +105,11 @@ function runReport() {
   // Printed badges vs. current attendees, when Badges.gs and attendees.gs are in the project.
   const badgeRows = typeof badgeDiscrepancies_ === 'function'
     ? badgeDiscrepancies_(registrations, purchases, behalf) : [];
-  const rows = compProblems.concat(additionalRows, cancelRows, compare_(registrations, purchases, behalf), badgeRows);
+  // Tickets held by people nobody has named, when attendees.gs is in the project.
+  const unknownRows = typeof unknownAttendeeRows_ === 'function'
+    ? unknownAttendeeRows_(registrations, purchases, behalf) : [];
+  const rows = compProblems.concat(additionalRows, cancelRows, compare_(registrations, purchases, behalf),
+    unknownRows, badgeRows);
   writeReport_(ss, rows);
 }
 
@@ -833,7 +837,7 @@ function applyCancellations_(registrations, purchases, canceled) {
 const ISSUE_ORDER = [
   'Registered for Solstice', 'Registered for Megameetup', 'Bought Megameetup', 'Fewer Solstice', 'Fewer Megameetup',
   'More Solstice', 'More Megameetup', 'Registered, no order', 'Room without', 'Possible duplicate', 'Payment',
-  'Canceled registration still', 'Bought tickets', 'Comped tickets, not', 'Order has',
+  'Canceled registration still', 'Bought tickets', 'Comped tickets, not', 'Order has', 'Attendee not known',
   'Printed badge doesn', 'Attending but no printed badge', 'Printed badge for someone',
   'Comped tickets row', 'Additional registrations row', 'Canceled registrations row',
 ];
