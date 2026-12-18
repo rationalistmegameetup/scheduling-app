@@ -1,7 +1,8 @@
 /**
  * Keeps an "ECRM participants" spreadsheet listing everyone taking part in the
- * Megameetup: anyone who registered for Megameetup day events or has a ticket
- * that includes them. Columns: Name, Email address, Overnight?, and the answers
+ * Megameetup: anyone who registered for Megameetup day events, has a day
+ * ticket, or has a room (they're expected to buy a day ticket later). People
+ * with only a Solstice ticket aren't included. Columns: Name, Email address, Overnight?, and the answers
  * to the unconference, scheduled-activity and other-notes questions.
  *
  * Run `installParticipants` once: it creates the spreadsheet, fills it, and
@@ -14,12 +15,11 @@
  * tabs all apply, and there's one person per ticket.
  *
  * Who gets a row:
- * - Each registrant for Megameetup, and each Megameetup ticket-holder.
+ * - Each registrant for Megameetup, and each day-ticket or room holder.
  * - Someone named on a registrant's form as "registering on behalf of" gets
  *   their own row (no email; the answers column says who registered them).
- * - A ticket that can't be matched to anyone (e.g. a buyer's second ticket for
- *   someone who never registered) gets an "Unknown" row with the buyer's name
- *   and email, so every expected person is on the list.
+ * - Tickets that can't be matched to a known person (e.g. a buyer's second
+ *   ticket for someone who never registered) get no row.
  *
  * Overnight? is "Yes" when the person has a bunk or private room (bought,
  * bought for them, or comped), else "No".
@@ -126,25 +126,15 @@ function participantRows_() {
     });
 
     people.forEach((p) => {
-      if (!p.hasD && !p.wantD) return; // not taking part in the Megameetup
+      // Taking part: registered for day events, or holds a day ticket or a room
+      // (room-only people are expected to buy a day ticket later).
+      if (!p.hasD && !p.wantD && !p.hasO) return;
       rows.push([fixName(p.name), p.email, p.hasO ? 'Yes' : 'No'].concat(p.answers));
     });
 
-    // Day tickets nobody could be matched to: one "Unknown" row each.
-    const buyer = buys.find((p) => p.names.size) || buys[0];
-    const buyerName = buyer ? Array.from(buyer.names)[0] || buyer.email : '';
-    for (let i = 0; i < dLeft; i++) {
-      const overnight = oLeft > 0;
-      if (overnight) oLeft--;
-      rows.push([
-        'Unknown (ticket bought by ' + buyerName + ')', buyer ? buyer.email : '', overnight ? 'Yes' : 'No',
-      ].concat(PARTICIPANT_QUESTIONS.map(() => NOT_REGISTERED)));
-    }
   });
 
-  rows.sort((a, b) =>
-    Number(a[0].startsWith('Unknown')) - Number(b[0].startsWith('Unknown')) ||
-    a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
+  rows.sort((a, b) => a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
   return rows;
 }
 
