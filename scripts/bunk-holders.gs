@@ -19,6 +19,8 @@
  *
  * Rooming preferences are the answers to the form's "Megameetup Overnight"
  * questions, matched by the first line of their titles (ROOMING_QUESTIONS).
+ *
+ * For just the overnighters' email addresses, run `logOvernighterEmails`.
  */
 
 const ROOMING_QUESTIONS = [
@@ -52,6 +54,69 @@ function roomingPreferences_(reg) {
 }
 
 function logBunkHolders() {
+  const { holders, registrations } = bunkHolders_();
+
+  const out = [];
+  const counts = {};
+  holders.forEach((h, i) => {
+    counts[h.kind] = (counts[h.kind] || 0) + 1;
+    let who = h.name;
+    if (h.name === 'unknown') who = 'Unknown';
+    if (h.plusOneOf) who += ' (named on ' + h.plusOneOf + '\'s form)';
+    if (h.boughtBy) who += ', bought by ' + h.boughtBy;
+    out.push((i + 1) + '. ' + who + ' — ' + h.kind + ' [' + h.source + ']' + (h.email ? ' <' + h.email + '>' : ''));
+    if (h.canceled) {
+      out.push('     Canceled registration.');
+    } else if (h.email && !h.registered) {
+      out.push('     Didn\'t register.');
+    } else if (h.email) {
+      const prefs = roomingPreferences_(registrations.get(h.email));
+      if (h.didntTickRoom) out.push('     Registered, but didn\'t tick an overnight room.');
+      if (prefs.length) prefs.forEach((p) => out.push('     ' + p));
+      else out.push('     Registered; no rooming preferences given.');
+    } else {
+      out.push('     No registration found for this person.');
+    }
+  });
+  // Registered for an overnight room, but no bunk bought, comped or bought for them.
+  const holderEmails = new Set(holders.map((h) => h.email).filter(Boolean));
+  const missing = [];
+  registrations.forEach((r, email) => {
+    if (r.kinds.has('O') && !holderEmails.has(email)) missing.push(r);
+  });
+  missing.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+  if (missing.length) {
+    out.push('', 'REGISTERED FOR A BUNK BUT HAS NONE (' + missing.length + '): no bunk bought, comped, or bought for them');
+    missing.forEach((r, i) => {
+      out.push((i + 1) + '. ' + r.name + ' <' + r.email + '>');
+      roomingPreferences_(r).forEach((p) => out.push('     ' + p));
+    });
+  }
+
+  out.unshift(
+    'PEOPLE WITH BUNKS (' + holders.length + '): ' +
+    Object.keys(counts).map((k) => counts[k] + ' × ' + k).join(', '),
+    '');
+  Logger.log(out.join('\n'));}
+
+/**
+ * Logs the email addresses of everyone with a bunk, comma-separated for
+ * pasting into an email. Bunk holders without an email address (plus-ones
+ * named on someone's form, or unknown) are listed by name after it.
+ */
+function logOvernighterEmails() {
+  const holders = bunkHolders_().holders;
+  const emails = Array.from(new Set(holders.map((h) => h.email).filter(Boolean))).sort();
+  const noEmail = holders.filter((h) => !h.email).map((h) =>
+    (h.name === 'unknown' ? 'Unknown' : h.name) + (h.plusOneOf ? ' (named on ' + h.plusOneOf + '\'s form)' : '') +
+    (h.boughtBy ? ', bought by ' + h.boughtBy : ''));
+  Logger.log(holders.length + ' bunks; ' + emails.length + ' email addresses:');
+  Logger.log(emails.join(', '));
+  if (noEmail.length) Logger.log('No email address: ' + noEmail.join('; '));
+}
+
+// Everyone with a bunk, and the registrations (canceled ones removed).
+function bunkHolders_() {
   const ss = reportSpreadsheet_();
   const canonical = loadMatchingEmails_(ss);
   const registrations = loadRegistrations_(canonical);
@@ -146,46 +211,5 @@ function logBunkHolders() {
     Number(a.name === 'unknown') - Number(b.name === 'unknown') ||
     a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
 
-  const out = [];
-  const counts = {};
-  holders.forEach((h, i) => {
-    counts[h.kind] = (counts[h.kind] || 0) + 1;
-    let who = h.name;
-    if (h.name === 'unknown') who = 'Unknown';
-    if (h.plusOneOf) who += ' (named on ' + h.plusOneOf + '\'s form)';
-    if (h.boughtBy) who += ', bought by ' + h.boughtBy;
-    out.push((i + 1) + '. ' + who + ' — ' + h.kind + ' [' + h.source + ']' + (h.email ? ' <' + h.email + '>' : ''));
-    if (h.canceled) {
-      out.push('     Canceled registration.');
-    } else if (h.email && !h.registered) {
-      out.push('     Didn\'t register.');
-    } else if (h.email) {
-      const prefs = roomingPreferences_(registrations.get(h.email));
-      if (h.didntTickRoom) out.push('     Registered, but didn\'t tick an overnight room.');
-      if (prefs.length) prefs.forEach((p) => out.push('     ' + p));
-      else out.push('     Registered; no rooming preferences given.');
-    } else {
-      out.push('     No registration found for this person.');
-    }
-  });
-  // Registered for an overnight room, but no bunk bought, comped or bought for them.
-  const holderEmails = new Set(holders.map((h) => h.email).filter(Boolean));
-  const missing = [];
-  registrations.forEach((r, email) => {
-    if (r.kinds.has('O') && !holderEmails.has(email)) missing.push(r);
-  });
-  missing.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-  if (missing.length) {
-    out.push('', 'REGISTERED FOR A BUNK BUT HAS NONE (' + missing.length + '): no bunk bought, comped, or bought for them');
-    missing.forEach((r, i) => {
-      out.push((i + 1) + '. ' + r.name + ' <' + r.email + '>');
-      roomingPreferences_(r).forEach((p) => out.push('     ' + p));
-    });
-  }
-
-  out.unshift(
-    'PEOPLE WITH BUNKS (' + holders.length + '): ' +
-    Object.keys(counts).map((k) => counts[k] + ' × ' + k).join(', '),
-    '');
-  Logger.log(out.join('\n'));
+  return { holders, registrations };
 }
