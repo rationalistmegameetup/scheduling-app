@@ -497,6 +497,9 @@ function compare_(registrations, purchases, behalf) {
 
     if (!regs.length) {
       buys.forEach((p) => {
+        // Solstice registration is closed, so a Solstice-only buyer needn't register.
+        const c = countsWithoutDuplicates_(p);
+        if (c.S && !c.D && !c.O) return;
         add(!p.email ? 'Order has no email' : p.orders.length ? 'Bought tickets, not registered' : 'Comped tickets, not registered',
           '', p);
       });
