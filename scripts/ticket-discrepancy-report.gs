@@ -102,7 +102,10 @@ function runReport() {
     'Additional registrations row not understood', '', '', x.email, '', '', '',
     'Row ' + x.row + ' of the Additional registrations tab: "' + x.what + '". It needs an email address, and what they\'re registered for written like "Solstice, Megameetup day events".',
   ]);
-  const rows = compProblems.concat(additionalRows, cancelRows, compare_(registrations, purchases, behalf));
+  // Printed badges vs. current attendees, when Badges.gs and attendees.gs are in the project.
+  const badgeRows = typeof badgeDiscrepancies_ === 'function'
+    ? badgeDiscrepancies_(registrations, purchases, behalf) : [];
+  const rows = compProblems.concat(additionalRows, cancelRows, compare_(registrations, purchases, behalf), badgeRows);
   writeReport_(ss, rows);
 }
 
@@ -829,6 +832,7 @@ const ISSUE_ORDER = [
   'Registered for Solstice', 'Registered for Megameetup', 'Bought Megameetup', 'Fewer Solstice', 'Fewer Megameetup',
   'More Solstice', 'More Megameetup', 'Registered, no order', 'Room without', 'Possible duplicate', 'Payment',
   'Canceled registration still', 'Bought tickets', 'Comped tickets, not', 'Order has',
+  'Printed badge doesn', 'Attending but no printed badge', 'Printed badge for someone',
   'Comped tickets row', 'Additional registrations row', 'Canceled registrations row',
 ];
 

@@ -31,7 +31,33 @@ function writeAttendees() {
   const canceled = loadCanceled_(ss, canonical);
   applyCancellations_(registrations, purchases, removeCanceledKinds_(registrations, canceled.byEmail));
 
-  const rows = [];
+  const { people, totals, unnamed } = attendeePeople_(registrations, purchases, behalf);
+  const rows = people.map((p) => [p.name, p.day, p.solstice ? 'True' : 'False']);
+  rows.sort((a, b) => a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
+  const out = attendeesSpreadsheet_();
+  const sheet = out.getSheets()[0];
+  sheet.setName('Attendees');
+  sheet.clearContents();
+  sheet.getRange(1, 1, 1, 3).setValues([['Name', 'Megameetup', 'Solstice']]).setFontWeight('bold');
+  if (rows.length) sheet.getRange(2, 1, rows.length, 3).setValues(rows);
+  sheet.setFrozenRows(1);
+
+  Logger.log('Attendees spreadsheet: ' + out.getUrl());
+  const line = (label, k) =>
+    label + ': ' + totals[k] + (unnamed[k] ? ' (incl. ' + unnamed[k] + ' without a name, so not on the sheet)' : '');
+  Logger.log(line('Saturday Megameetup', 'saturday'));
+  Logger.log(line('Sunday Megameetup', 'sunday'));
+  Logger.log(line('Solstice', 'solstice'));
+}
+
+/**
+ * The named attendees, from registrations and purchases that already have the
+ * spreadsheet tabs applied: [{ name, email, day, solstice }], where day is
+ * 'full', 'saturday', 'sunday' or 'None'. Also returns head counts (totals)
+ * that include tickets nobody could be matched to (unnamed).
+ */
+function attendeePeople_(registrations, purchases, behalf) {
+  const out = [];
   const totals = { saturday: 0, sunday: 0, solstice: 0 };
   const unnamed = { saturday: 0, sunday: 0, solstice: 0 };
   const tally = (t, day, solstice) => {
@@ -66,10 +92,11 @@ function writeAttendees() {
     // if nobody in the party registered, the buyers.
     const people = regs.length
       ? regs.flatMap((r) => {
-          const me = { name: r.name, wantS: r.kinds.has('S'), wantM: r.kinds.has('D') };
-          return r.onBehalf ? [me, { name: r.onBehalf, wantS: me.wantS, wantM: me.wantM }] : [me];
+          const me = { name: r.name, email: r.email, wantS: r.kinds.has('S'), wantM: r.kinds.has('D') };
+          return r.onBehalf ? [me, { name: r.onBehalf, email: '', wantS: me.wantS, wantM: me.wantM }] : [me];
         })
-      : buys.filter((p) => p.names.size).map((p) => ({ name: Array.from(p.names)[0], wantS: false, wantM: false }));
+      : buys.filter((p) => p.names.size)
+          .map((p) => ({ name: Array.from(p.names)[0], email: p.email, wantS: false, wantM: false }));
 
     // Hand out tickets: first to people who registered for that event, then to anyone else.
     people.filter((p) => p.wantS).concat(people.filter((p) => !p.wantS)).forEach((p) => {
@@ -83,7 +110,7 @@ function writeAttendees() {
       const day = p.day || (p.wantM ? 'full' : 'None'); // registered without a ticket: assume both days
       if (!p.solstice && !p.wantS && day === 'None') return;
       const solstice = !!(p.solstice || p.wantS); // a ticket, or registered for it
-      rows.push([ATTENDEE_NAME_FIXES[p.name.trim()] || p.name, day, solstice ? 'True' : 'False']);
+      out.push({ name: ATTENDEE_NAME_FIXES[p.name.trim()] || p.name, email: p.email, day, solstice });
       tally(totals, day, solstice);
     });
 
@@ -96,22 +123,62 @@ function writeAttendees() {
       tally(unnamed, day, solstice);
     }
   });
+  return { people: out, totals, unnamed };
+}
 
-  rows.sort((a, b) => a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
-  const out = attendeesSpreadsheet_();
-  const sheet = out.getSheets()[0];
-  sheet.setName('Attendees');
-  sheet.clearContents();
-  sheet.getRange(1, 1, 1, 3).setValues([['Name', 'Megameetup', 'Solstice']]).setFontWeight('bold');
-  if (rows.length) sheet.getRange(2, 1, rows.length, 3).setValues(rows);
-  sheet.setFrozenRows(1);
+/**
+ * Compares the printed badges (the BADGES list in Badges.gs) with the current
+ * attendees and returns discrepancy-report rows: badges whose days or Solstice
+ * mark no longer match, attendees without a badge, and badges for people no
+ * longer on the attendee list. Badges are matched by name (case and spacing
+ * ignored); with several people of the same name, identical badges pair up
+ * first. Unmatched badges that carry a title (organizers, performers) aren't
+ * reported, since they needn't be attendees.
+ */
+function badgeDiscrepancies_(registrations, purchases, behalf) {
+  if (typeof BADGES === 'undefined') return [];
+  const key = (n) => normalize(String(n || ''));
+  const dayLabel = (d) => (!d || d === 'None' ? 'no Megameetup' : d === 'full' ? 'Megameetup both days' : 'Megameetup ' + d + ' only');
+  const describe = (day, solstice) => dayLabel(day) + ', ' + (solstice ? 'Solstice' : 'no Solstice');
 
-  Logger.log('Attendees spreadsheet: ' + out.getUrl());
-  const line = (label, k) =>
-    label + ': ' + totals[k] + (unnamed[k] ? ' (incl. ' + unnamed[k] + ' without a name, so not on the sheet)' : '');
-  Logger.log(line('Saturday Megameetup', 'saturday'));
-  Logger.log(line('Sunday Megameetup', 'sunday'));
-  Logger.log(line('Solstice', 'solstice'));
+  const badges = BADGES.map(([day, solstice, name, title]) =>
+    ({ day: day || 'None', solstice: !!solstice, name, title }));
+  const current = attendeePeople_(registrations, purchases, behalf).people;
+  const rows = [];
+  const unmatchedBadges = [];
+  const remaining = current.slice();
+
+  // Pair identical badges first, then same-name ones.
+  [true, false].forEach((exact) => {
+    badges.forEach((b) => {
+      if (b.matched) return;
+      const i = remaining.findIndex((p) => key(p.name) === key(b.name) &&
+        (!exact || (p.day === b.day && p.solstice === b.solstice)));
+      if (i < 0) return;
+      const p = remaining.splice(i, 1)[0];
+      b.matched = true;
+      if (p.day !== b.day || p.solstice !== b.solstice) {
+        rows.push([
+          'Printed badge doesn\'t match', p.name, '', p.email || '', '', describe(p.day, p.solstice), '',
+          'Badge shows ' + describe(b.day, b.solstice) + '; now ' + describe(p.day, p.solstice) + '.',
+        ]);
+      }
+    });
+  });
+  badges.filter((b) => !b.matched).forEach((b) => {
+    if (b.title) return;
+    rows.push([
+      'Printed badge for someone not attending', b.name, '', '', '', '', '',
+      'Badge shows ' + describe(b.day, b.solstice) + ', but nobody by this name is on the attendee list (renamed, canceled, or matched to a different name?).',
+    ]);
+  });
+  remaining.forEach((p) => {
+    rows.push([
+      'Attending but no printed badge', p.name, '', p.email || '', '', describe(p.day, p.solstice), '',
+      'Not on the printed badge list under this name.',
+    ]);
+  });
+  return rows;
 }
 
 function attendeesSpreadsheet_() {
