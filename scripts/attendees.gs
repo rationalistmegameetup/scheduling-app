@@ -154,8 +154,8 @@ function attendeePeople_(registrations, purchases, behalf) {
       tally(totals, day, solstice);
       tally(unnamed, day, solstice);
       unknown.push({ day, solstice, tickets: [
-        dayTicket && { kind: 'Megameetup', buyer: dayTicket.buyer, order: dayTicket.order },
-        solsticeTicket && { kind: 'Solstice', buyer: solsticeTicket.buyer, order: solsticeTicket.order },
+        dayTicket && { kind: KIND_LABELS.D, buyer: dayTicket.buyer, order: dayTicket.order },
+        solsticeTicket && { kind: KIND_LABELS.S, buyer: solsticeTicket.buyer, order: solsticeTicket.order },
       ].filter(Boolean) });
     }
   });
@@ -216,10 +216,14 @@ function badgeDiscrepancies_(registrations, purchases, behalf) {
   return rows;
 }
 
+// In the report's own terms: "Megameetup day events (Saturday only), Solstice".
 function describeAttendance_(day, solstice) {
-  const dayLabel = !day || day === 'None' ? 'no Megameetup'
-    : day === 'full' ? 'Megameetup both days' : 'Megameetup ' + day + ' only';
-  return dayLabel + ', ' + (solstice ? 'Solstice' : 'no Solstice');
+  const parts = [];
+  if (day && day !== 'None') {
+    parts.push(KIND_LABELS.D + (day === 'full' ? ' (both days)' : ' (' + day.charAt(0).toUpperCase() + day.slice(1) + ' only)'));
+  }
+  if (solstice) parts.push(KIND_LABELS.S);
+  return parts.join(', ') || 'nothing';
 }
 
 /**
