@@ -57,6 +57,15 @@ function writeAttendees() {
  * on someone else's form) are listed separately by name.
  */
 function logMegameetupOnlyEmails() {
+  logAttendeeEmails_((p) => p.day !== 'None' && !p.solstice, 'attending Megameetup but not Solstice');
+}
+
+/** Logs the email addresses of everyone attending Megameetup (either day). */
+function logMegameetupEmails() {
+  logAttendeeEmails_((p) => p.day !== 'None', 'attending Megameetup');
+}
+
+function logAttendeeEmails_(keep, description) {
   const ss = reportSpreadsheet_();
   const canonical = loadMatchingEmails_(ss);
   const registrations = loadRegistrations_(canonical);
@@ -66,11 +75,10 @@ function logMegameetupOnlyEmails() {
   const canceled = loadCanceled_(ss, canonical);
   applyCancellations_(registrations, purchases, removeCanceledKinds_(registrations, canceled.byEmail));
 
-  const people = attendeePeople_(registrations, purchases, behalf).people
-    .filter((p) => p.day !== 'None' && !p.solstice);
+  const people = attendeePeople_(registrations, purchases, behalf).people.filter(keep);
   const emails = Array.from(new Set(people.map((p) => p.email).filter(Boolean))).sort();
   const noEmail = people.filter((p) => !p.email).map((p) => p.name);
-  Logger.log(people.length + ' people attending Megameetup but not Solstice; ' + emails.length + ' email addresses:');
+  Logger.log(people.length + ' people ' + description + '; ' + emails.length + ' email addresses:');
   Logger.log(emails.join(', '));
   if (noEmail.length) Logger.log('No email address (named on someone else\'s form): ' + noEmail.join(', '));
 }
