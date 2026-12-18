@@ -229,12 +229,11 @@ function describeAttendance_(day, solstice) {
 /**
  * One discrepancy-report row per attendee we can't name: a ticket nobody in
  * the buyer's party is registered or named for. Says which tickets they hold
- * and who bought them. Solstice-only tickets are left out.
+ * and who bought them.
  */
 function unknownAttendeeRows_(registrations, purchases, behalf) {
   const buyerName = (p) => Array.from(p.names)[0] || '';
-  // Solstice registration is closed, so Solstice-only ticket holders needn't be named.
-  return attendeePeople_(registrations, purchases, behalf).unknown.filter((u) => u.day !== 'None').map((u) => {
+  return attendeePeople_(registrations, purchases, behalf).unknown.map((u) => {
     const buyers = Array.from(new Set(u.tickets.map((t) => t.buyer)));
     const what = u.tickets.map((t) => t.kind + ' ticket' +
       (t.order === 'comped' ? ' (comped to ' : ' (bought by ') +
