@@ -142,8 +142,10 @@ function loadRegistrations_(canonical) {
       if (key) kinds.add(FORM_CHOICE_KINDS[key]);
     });
     const rawOnBehalf = String(answer(ON_BEHALF_QUESTION) || '').trim();
-    const onBehalf = rawOnBehalf && !NOT_ON_BEHALF.test(rawOnBehalf) ? rawOnBehalf : '';
     const name = String(answer(NAME_QUESTION) || '').trim();
+    // Some people put their own name in the on-behalf question; that isn't a second person.
+    const onBehalf = rawOnBehalf && !NOT_ON_BEHALF.test(rawOnBehalf) &&
+      normalize(rawOnBehalf) !== normalize(name) ? rawOnBehalf : '';
     const prev = byEmail.get(email);
     // Someone who registers again (e.g. to tick a box they missed) is registered
     // for everything ticked on any of their responses; the latest name and
