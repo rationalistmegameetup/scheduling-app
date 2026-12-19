@@ -128,8 +128,10 @@ function attendeePeople_(registrations, purchases, behalf) {
     // if nobody in the party registered, the buyers.
     const people = regs.length
       ? regs.flatMap((r) => {
-          const me = { name: r.name, email: r.email, wantS: r.kinds.has('S'), wantM: r.kinds.has('D') };
-          return r.onBehalf ? [me, { name: r.onBehalf, email: '', wantS: me.wantS, wantM: me.wantM }] : [me];
+          const kinds = kindsInParty_(r, regs);
+          const me = { name: r.name, email: r.email, wantS: kinds.has('S'), wantM: kinds.has('D') };
+          const guest = plusOne_(r, regs);
+          return guest ? [me, { name: guest, email: '', wantS: r.kinds.has('S'), wantM: r.kinds.has('D') }] : [me];
         })
       : buys.filter((p) => p.names.size)
           .map((p) => ({ name: Array.from(p.names)[0], email: p.email, wantS: false, wantM: false }));

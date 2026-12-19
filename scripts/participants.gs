@@ -97,12 +97,13 @@ function participantRows_() {
     const people = regs.length
       ? regs.flatMap((r) => {
           const me = {
-            name: r.name, email: r.email, wantD: r.kinds.has('D'), wantO: r.kinds.has('O'),
+            name: r.name, email: r.email,
+            wantD: kindsInParty_(r, regs).has('D'), wantO: kindsInParty_(r, regs).has('O'),
             answers: answersOf(r),
           };
-          if (!r.onBehalf) return [me];
+          if (!plusOne_(r, regs)) return [me];
           const guest = {
-            name: r.onBehalf, email: '', wantD: me.wantD, wantO: me.wantO,
+            name: r.onBehalf, email: '', wantD: r.kinds.has('D'), wantO: r.kinds.has('O'),
             answers: PARTICIPANT_QUESTIONS.map(() => '(registered by ' + r.name + ')'),
           };
           return [me, guest];

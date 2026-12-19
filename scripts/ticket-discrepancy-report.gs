@@ -515,8 +515,9 @@ function compare_(registrations, purchases, behalf) {
     } else {
       // People expected per ticket kind: each registrant, plus anyone they named
       // as registering on behalf of / bringing.
-      const people = (k) => regs.reduce((n, r) => n + (r.kinds.has(k) ? (r.onBehalf ? 2 : 1) : 0), 0);
-      const plusOnes = regs.filter((r) => r.onBehalf).map((r) => r.onBehalf);
+      const people = (k) => regs.reduce((n, r) =>
+        n + (kindsInParty_(r, regs).has(k) ? 1 : 0) + (r.kinds.has(k) && plusOne_(r, regs) ? 1 : 0), 0);
+      const plusOnes = regs.map((r) => plusOne_(r, regs)).filter(Boolean);
       // Overnight registration has closed, so whether people ticked a room on the
       // form no longer matters: only Solstice and day events are compared.
       ['S', 'D'].forEach((k) => {
@@ -547,6 +548,24 @@ function compare_(registrations, purchases, behalf) {
 
 // Ticket counts leaving out orders that repeat an earlier order exactly, so a
 // double purchase is reported once (as a duplicate), not also as extra tickets.
+// The plus-one a registrant named on the form, unless that person also
+// registered themself in the same party (then they'd be counted twice).
+function plusOne_(r, partyRegs) {
+  if (!r.onBehalf) return '';
+  const n = normalize(r.onBehalf);
+  return partyRegs.some((o) => o !== r && normalize(o.name) === n) ? '' : r.onBehalf;
+}
+
+// What a registrant is registered for, including anything someone else in the
+// party registered them for by naming them as their plus-one.
+function kindsInParty_(o, partyRegs) {
+  const kinds = new Set(o.kinds);
+  partyRegs.forEach((r) => {
+    if (r !== o && r.onBehalf && normalize(r.onBehalf) === normalize(o.name)) r.kinds.forEach((k) => kinds.add(k));
+  });
+  return kinds;
+}
+
 function countsWithoutDuplicates_(p) {
   const counts = { S: 0, D: 0, O: 0 };
   const seen = new Set();
