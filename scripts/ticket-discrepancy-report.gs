@@ -35,11 +35,6 @@
  * a ticket of the same kind, that ticket is taken to be the one refunded and
  * comped instead, so it counts once.
  *
- * The "Given tickets" tab lists tickets someone handed on to someone else: the
- * giver's email under "From", the recipient's under "To", and the tickets under
- * "Tickets" (written the same way). The tickets are taken off the giver's orders
- * and count as the recipient's.
- *
  * The "Canceled registrations" tab lists people who canceled: their email under
  * "Email address" and what they dropped under "No longer registered for" (e.g.
  * "Solstice"; blank means everything). Dropped tickets are taken off their form
@@ -486,13 +481,8 @@ function compare_(registrations, purchases, behalf) {
       const aliasNote = aliases.length ? 'Orders also under ' + aliases.join(', ') : '';
       const comps = shownBuys.filter((p) => p.comped).map((p) => describe(p.comped));
       const swapped = shownBuys.flatMap((p) => p.refundedForComp || []);
-      const given = shownBuys.filter((p) => p.given).map((p) => describe(p.given) + ' given by ' +
-        p.given.from.map((g) => Array.from(g.names)[0] || g.email).join(', '));
-      const compNote = [
-        (comps.length ? 'Includes comped: ' + comps.join(' + ') : '') +
-          (swapped.length ? ' (refunded on ' + swapped.join(', ') + ')' : ''),
-        given.length ? 'Includes ' + given.join(' + ') : '',
-      ].filter(Boolean).join(' · ');
+      const compNote = (comps.length ? 'Includes comped: ' + comps.join(' + ') : '') +
+        (swapped.length ? ' (refunded on ' + swapped.join(', ') + ')' : '');
       rows.push([
         issue,
         onlyBuy ? '' : regs.map((r) => r.name).join(' + '),
@@ -585,7 +575,6 @@ function countsWithoutDuplicates_(p) {
     ['S', 'D', 'O'].forEach((k) => (counts[k] += o.counts[k]));
   });
   if (p.comped) ['S', 'D', 'O'].forEach((k) => (counts[k] += p.comped[k]));
-  if (p.given) ['S', 'D', 'O'].forEach((k) => (counts[k] += p.given[k]));
   return counts;
 }
 
@@ -640,7 +629,6 @@ function reportSpreadsheet_() {
   additional.getRange(1, 1, 1, 3).setValues([['Name', 'Email address', 'Registered for']]).setFontWeight('bold');
   const canceled = ss.insertSheet('Canceled registrations');
   canceled.getRange(1, 1, 1, 2).setValues([['Email address', 'No longer registered for']]).setFontWeight('bold');
-  givenSheet_(ss);
   props.setProperty('REPORT_SPREADSHEET_ID', ss.getId());
   return ss;
 }
@@ -700,14 +688,12 @@ function loadMatchingEmails_(ss) {
 // Reads the "Comped tickets" tab: one row per free ticket grant, with the
 // recipient's email and the tickets, written like the report's ticket column,
 // e.g. "2 × Megameetup day events" or "Solstice, Overnight room". Returns
-// { byEmail: Map(email -> {S, D, O}), problems: [rows it couldn't read] },
-// plus `gifts` from the Given tickets tab (see loadGifts_).
+// { byEmail: Map(email -> {S, D, O}), problems: [rows it couldn't read] }.
 function loadComps_(ss, canonical) {
   const byEmail = new Map();
   const problems = [];
-  const gifts = loadGifts_(ss, canonical);
   const sheet = ss.getSheetByName('Comped tickets');
-  if (!sheet || sheet.getLastRow() < 2) return { byEmail, problems, gifts };
+  if (!sheet || sheet.getLastRow() < 2) return { byEmail, problems };
   const values = sheet.getDataRange().getValues();
   const header = values[0].map(normalize);
   const emailCol = header.findIndex((h) => h.includes('email'));
@@ -729,103 +715,7 @@ function loadComps_(ss, canonical) {
     ['S', 'D', 'O'].forEach((k) => (c[k] += counts[k]));
     byEmail.set(email, c);
   });
-  return { byEmail, problems, gifts };
-}
-
-// The "Given tickets" tab, created with its headers if it's missing.
-function givenSheet_(ss) {
-  let sheet = ss.getSheetByName('Given tickets');
-  if (!sheet) {
-    sheet = ss.insertSheet('Given tickets');
-    sheet.getRange(1, 1, 1, 3).setValues([['From', 'To', 'Tickets']]).setFontWeight('bold');
-  }
-  return sheet;
-}
-
-// Reads the "Given tickets" tab: one row per hand-over, with the giver's email
-// ("From"), the recipient's ("To") and the tickets ("Tickets"), written like
-// "Solstice" or "2 × Megameetup day events". Returns
-// { list: [{ from, to, counts }], problems: [rows it couldn't read] }.
-function loadGifts_(ss, canonical) {
-  const list = [];
-  const problems = [];
-  const values = givenSheet_(ss).getDataRange().getValues();
-  if (values.length < 2) return { list, problems };
-  const header = values[0].map(normalize);
-  const fromCol = header.findIndex((h) => h.startsWith('from'));
-  const toCol = header.findIndex((h) => h.startsWith('to'));
-  const typeCol = header.findIndex((h) => h.includes('ticket') || h.includes('type'));
-  if (fromCol < 0 || toCol < 0 || typeCol < 0) {
-    throw new Error('The Given tickets tab needs "From", "To" and "Tickets" columns in its first row.');
-  }
-  values.slice(1).forEach((row, i) => {
-    const from = String(row[fromCol] || '').trim().toLowerCase();
-    const to = String(row[toCol] || '').trim().toLowerCase();
-    const type = String(row[typeCol] || '').trim();
-    if (!from && !to && !type) return;
-    const counts = parseTicketList_(type);
-    if (!from || !to || !counts) {
-      problems.push({ row: i + 2, from, to, type });
-      return;
-    }
-    list.push({ from: canonical(from), to: canonical(to), counts });
-  });
-  return { list, problems };
-}
-
-// Moves given tickets from the giver's orders to the recipient. Returns report
-// rows for Given tickets rows that couldn't be read or applied.
-function applyGifts_(purchases, gifts) {
-  const rows = gifts.problems.map((x) => [
-    'Given tickets row not understood', '', '', [x.from, x.to].filter(Boolean).join(' → '), '', '', '',
-    'Row ' + x.row + ' of the Given tickets tab: "' + x.type + '". It needs both emails, and the tickets written like "Solstice" or "2 × Megameetup day events".',
-  ]);
-  const emptyPurchase = (email) =>
-    ({ email, names: new Set(), aliases: new Set(), counts: { S: 0, D: 0, O: 0 }, orders: [], unpaid: [], other: [] });
-  gifts.list.forEach((g) => {
-    const giver = purchases.get(g.from);
-    const moved = { S: 0, D: 0, O: 0 };
-    ['S', 'D', 'O'].forEach((k) => {
-      let n = g.counts[k];
-      // Newest orders first; for day tickets, full-weekend ones first.
-      (giver ? giver.orders.slice().reverse() : []).forEach((o) => {
-        while (n > 0 && o.counts[k] > 0) {
-          o.counts[k]--;
-          giver.counts[k]--;
-          if (k === 'D' && o.days) {
-            const d = ['full', 'saturday', 'sunday'].find((x) => o.days[x] > 0);
-            if (d) o.days[d]--;
-          }
-          n--;
-          moved[k]++;
-        }
-      });
-      // Then the giver's comped tickets.
-      if (n > 0 && giver && giver.comped && giver.comped[k] > 0) {
-        const c = Math.min(n, giver.comped[k]);
-        giver.comped[k] -= c;
-        giver.counts[k] -= c;
-        n -= c;
-        moved[k] += c;
-      }
-      if (n > 0) {
-        rows.push([
-          'Given tickets row doesn\'t match an order', '', '', g.from + ' → ' + g.to, '', '', '',
-          g.from + ' has ' + (g.counts[k] - n) + ' of the ' + g.counts[k] + ' ' + KIND_LABELS[k] + ' ticket(s) the Given tickets tab says they gave away.',
-        ]);
-      }
-    });
-    if (!moved.S && !moved.D && !moved.O) return;
-    const p = purchases.get(g.to) || emptyPurchase(g.to);
-    p.given = p.given || { S: 0, D: 0, O: 0, from: [] };
-    ['S', 'D', 'O'].forEach((k) => {
-      p.given[k] += moved[k];
-      p.counts[k] += moved[k];
-    });
-    p.given.from.push(giver);
-    purchases.set(g.to, p);
-  });
-  return rows;
+  return { byEmail, problems };
 }
 
 // "2 × Megameetup day events, Solstice" -> { S: 1, D: 2, O: 0 }; null if any part
@@ -878,11 +768,10 @@ function applyComps_(purchases, comps) {
     ['S', 'D', 'O'].forEach((k) => (p.counts[k] += c[k]));
     purchases.set(email, p);
   });
-  const giftRows = comps.gifts ? applyGifts_(purchases, comps.gifts) : [];
-  return giftRows.concat(comps.problems.map((x) => [
+  return comps.problems.map((x) => [
     'Comped tickets row not understood', '', '', x.email, '', '', '',
     'Row ' + x.row + ' of the Comped tickets tab: "' + x.type + '". Write it like "2 × Megameetup day events" or "Solstice, Overnight room".',
-  ]));
+  ]);
 }
 
 // Reads the "Canceled registrations" tab: one row per person, their email under
@@ -973,7 +862,7 @@ const ISSUE_ORDER = [
   'More Solstice', 'More Megameetup', 'Registered, no order', 'Room without', 'Possible duplicate', 'Payment',
   'Canceled registration still', 'Bought tickets', 'Comped tickets, not', 'Order has', 'Attendee not known',
   'Printed badge doesn', 'Attending but no printed badge', 'Printed badge for someone',
-  'Comped tickets row', 'Given tickets row', 'Additional registrations row', 'Canceled registrations row',
+  'Comped tickets row', 'Additional registrations row', 'Canceled registrations row',
 ];
 
 function sortRows_(rows) {
