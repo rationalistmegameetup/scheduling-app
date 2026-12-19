@@ -1,5 +1,5 @@
 /**
- * Writes a separate "ECRM attendees" spreadsheet (Name, Megameetup, Solstice)
+ * Writes a separate "ECRM attendees" spreadsheet (Name, Name in Shoprocket, Megameetup, Solstice)
  * and logs how many people are coming on Saturday, on Sunday, and to Solstice. Run
  * `writeAttendees`. Uses helpers from ticket-discrepancy-report.gs.
  *
@@ -32,14 +32,16 @@ function writeAttendees() {
   applyCancellations_(registrations, purchases, removeCanceledKinds_(registrations, canceled.byEmail));
 
   const { people, totals, unnamed } = attendeePeople_(registrations, purchases, behalf);
-  const rows = people.map((p) => [p.name, p.day, p.solstice ? 'True' : 'False']);
+  // The name(s) on Shoprocket orders under the person's own email, if any.
+  const shoprocketName = (p) => (p.email && purchases.has(p.email) ? Array.from(purchases.get(p.email).names).join(', ') : '');
+  const rows = people.map((p) => [p.name, shoprocketName(p), p.day, p.solstice ? 'True' : 'False']);
   rows.sort((a, b) => a[0].toLowerCase().localeCompare(b[0].toLowerCase()));
   const out = attendeesSpreadsheet_();
   const sheet = out.getSheets()[0];
   sheet.setName('Attendees');
   sheet.clearContents();
-  sheet.getRange(1, 1, 1, 3).setValues([['Name', 'Megameetup', 'Solstice']]).setFontWeight('bold');
-  if (rows.length) sheet.getRange(2, 1, rows.length, 3).setValues(rows);
+  sheet.getRange(1, 1, 1, 4).setValues([['Name', 'Name in Shoprocket', 'Megameetup', 'Solstice']]).setFontWeight('bold');
+  if (rows.length) sheet.getRange(2, 1, rows.length, 4).setValues(rows);
   sheet.setFrozenRows(1);
 
   Logger.log('Attendees spreadsheet: ' + out.getUrl());
