@@ -497,11 +497,9 @@ function compare_(registrations, purchases, behalf) {
 
     if (!regs.length) {
       buys.forEach((p) => {
-        // Solstice registration is closed, so a Solstice-only buyer needn't register.
-        const c = countsWithoutDuplicates_(p);
-        if (c.S && !c.D && !c.O) return;
-        add(!p.email ? 'Order has no email' : p.orders.length ? 'Bought tickets, not registered' : 'Comped tickets, not registered',
-          '', p);
+        // Registration no longer matters for people who bought tickets.
+        if (p.email && p.orders.length) return;
+        add(!p.email ? 'Order has no email' : 'Comped tickets, not registered', '', p);
       });
     } else if (!buys.length) {
       regs.forEach((reg) => {
@@ -860,7 +858,7 @@ function applyCancellations_(registrations, purchases, canceled) {
 const ISSUE_ORDER = [
   'Registered for Solstice', 'Registered for Megameetup', 'Bought Megameetup', 'Fewer Solstice', 'Fewer Megameetup',
   'More Solstice', 'More Megameetup', 'Registered, no order', 'Room without', 'Possible duplicate', 'Payment',
-  'Canceled registration still', 'Bought tickets', 'Comped tickets, not', 'Order has', 'Attendee not known',
+  'Canceled registration still', 'Comped tickets, not', 'Order has', 'Attendee not known',
   'Printed badge doesn', 'Attending but no printed badge', 'Printed badge for someone',
   'Comped tickets row', 'Additional registrations row', 'Canceled registrations row',
 ];
