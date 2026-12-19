@@ -13,7 +13,9 @@ import { Guest } from "@/db/guests";
 import { RSVP } from "@/db/rsvps";
 import { Location } from "@/db/locations";
 import { CONSTS } from "@/utils/constants";
-import { locationsClash } from "@/utils/locations";
+import { locationsClash, sessionCovers } from "@/utils/locations";
+import { Session } from "@/db/sessions";
+import { RealSessionCard } from "./session-block";
 
 export function DayGrid(props: {
   eventName: string;
@@ -33,6 +35,7 @@ export function DayGrid(props: {
   const numLocations = includedLocations.length;
   const start = new Date(day.Start);
   const end = new Date(day.End);
+  const { spans, spannedIn } = spanningSessions(day.Sessions, includedLocations, start, end);
   const scrollableDivRef = useRef<HTMLDivElement>(null);
   const [scrolledToRightEnd, setScrolledToRightEnd] = useState(false);
   const [scrolledToLeftEnd, setScrolledToLeftEnd] = useState(true);
@@ -150,12 +153,17 @@ export function DayGrid(props: {
                 return (
                   <LocationCol
                     key={location.Name}
-                    sessions={day.Sessions.filter((session) =>
-                      session["Location name"].includes(location.Name)
+                    sessions={day.Sessions.filter(
+                      (session) =>
+                        sessionCovers(session["Location name"], location.Name) &&
+                        !spannedIn.get(location.Name)?.has(session.ID)
+                    )}
+                    reserved={day.Sessions.filter((session) =>
+                      spannedIn.get(location.Name)?.has(session.ID)
                     )}
                     blockers={day.Sessions.filter(
                       (session) =>
-                        !session["Location name"].includes(location.Name) &&
+                        !sessionCovers(session["Location name"], location.Name) &&
                         session["Location name"].some((n) => locationsClash(n, location.Name))
                     )}
                     guests={guests}
@@ -166,6 +174,34 @@ export function DayGrid(props: {
                   />
                 );
               })}
+              {/* Sessions spanning neighbouring columns, drawn once across them. */}
+              <div
+                className="absolute inset-0 grid pointer-events-none"
+                style={{
+                  gridTemplateColumns: `repeat(${numLocations},minmax(120px,2fr))`,
+                  gridTemplateRows: `repeat(${getNumHalfHours(start, end)},44px)`,
+                }}
+              >
+                {spans.map(({ session, location, firstCol, lastCol, firstRow, numRows }) => (
+                  <div
+                    key={session.ID + "-" + firstCol}
+                    className="px-0.5 grid pointer-events-auto"
+                    style={{
+                      gridColumn: `${firstCol + 1} / ${lastCol + 2}`,
+                      gridRow: `${firstRow + 1} / span ${numRows}`,
+                      gridTemplateRows: `repeat(${numRows},44px)`,
+                    }}
+                  >
+                    <RealSessionCard
+                      session={session}
+                      location={location}
+                      numHalfHours={numRows}
+                      guests={guests}
+                      rsvpsForEvent={rsvps.filter((rsvp) => rsvp.Session?.[0] === session.ID)}
+                    />
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
           {!scrolledToRightEnd && (
@@ -222,4 +258,45 @@ function NowBar(props: { start: Date; end: Date }) {
   } else {
     return null;
   }
+}
+
+// Sessions that take up two or more neighbouring columns (a whole room and its
+// tables, or several tables), as one box per run of neighbouring columns.
+// spannedIn maps each column's location name to the IDs of sessions drawn
+// across it, which that column leaves room for instead of drawing.
+function spanningSessions(sessions: Session[], locations: Location[], start: Date, end: Date) {
+  const halfHour = 30 * 60 * 1000;
+  const spans: {
+    session: Session;
+    location: Location;
+    firstCol: number;
+    lastCol: number;
+    firstRow: number;
+    numRows: number;
+  }[] = [];
+  const spannedIn = new Map<string, Set<string>>();
+  sessions.forEach((session) => {
+    const covered = locations.map((l) => sessionCovers(session["Location name"], l.Name));
+    const firstRow = Math.max(0, Math.round((new Date(session["Start time"]).getTime() - start.getTime()) / halfHour));
+    const lastRow = Math.min(
+      getNumHalfHours(start, end),
+      Math.round((new Date(session["End time"]).getTime() - start.getTime()) / halfHour)
+    );
+    if (lastRow <= firstRow) return;
+    for (let c = 0; c < locations.length; c++) {
+      if (!covered[c]) continue;
+      let last = c;
+      while (last + 1 < locations.length && covered[last + 1]) last++;
+      if (last > c) {
+        spans.push({ session, location: locations[c], firstCol: c, lastCol: last, firstRow, numRows: lastRow - firstRow });
+        for (let i = c; i <= last; i++) {
+          const ids = spannedIn.get(locations[i].Name) ?? new Set<string>();
+          ids.add(session.ID);
+          spannedIn.set(locations[i].Name, ids);
+        }
+      }
+      c = last;
+    }
+  });
+  return { spans, spannedIn };
 }

@@ -17,3 +17,16 @@ export function locationsClash(a: string, b: string): boolean {
   const rb = roomOf(b);
   return !!ra && !!rb && ra.room === rb.room && (ra.whole || rb.whole);
 }
+
+/**
+ * Whether a session booked in `sessionLocations` takes up `location`: it's
+ * booked there, or in the whole room `location` is a table in.
+ */
+export function sessionCovers(sessionLocations: string[], location: string): boolean {
+  const here = roomOf(location);
+  return sessionLocations.some((n) => {
+    if (n === location) return true;
+    const r = roomOf(n);
+    return !!r && !!here && r.whole && !here.whole && r.room === here.room;
+  });
+}
