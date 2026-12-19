@@ -6,6 +6,7 @@ import { DateTime } from "luxon";
 import { CONSTS } from "@/utils/constants";
 import { AirtableUnavailableError, createRecords, invalidate } from "@/db/db";
 import { unavailableResponse } from "@/utils/errors";
+import { locationsClash } from "@/utils/locations";
 
 type SessionParams = {
   title: string;
@@ -68,11 +69,11 @@ export async function POST(req: Request) {
 
   try {
     const existingSessions = await getSessions({ fresh: true });
-    const sessionValid = validateSession(session, existingSessions);
+    const sessionValid = validateSession(session, location.Name, existingSessions);
 
     if (!sessionValid) {
       console.error("Session validation failed for:", session);
-      console.error("Existing sessions at location:", existingSessions.filter(s => s["Location"].includes(session["Location"][0])));
+      console.error("Existing sessions at location:", existingSessions.filter((s) => occupies(s, session, location.Name)));
       return new Response(
         JSON.stringify({
           error: "Session validation failed",
@@ -106,8 +107,15 @@ export async function POST(req: Request) {
   }
 }
 
+// Whether an existing session takes up the new session's location: the same
+// place, or a whole room and a table in it.
+const occupies = (s: Session, session: SessionInsert, locationName: string) =>
+  s["Location"].includes(session["Location"][0]) ||
+  (s["Location name"] || []).some((n) => locationsClash(n, locationName));
+
 const validateSession = (
   session: SessionInsert,
+  locationName: string,
   existingSessions: Session[]
 ) => {
   const sessionStart = new Date(session["Start time"]);
@@ -116,9 +124,7 @@ const validateSession = (
   const sessionStartsAfterNow = sessionStart > new Date();
   // A session can occupy several locations (e.g. a whole-room closure), so
   // check all of them, not just the first.
-  const sessionsHere = existingSessions.filter((s) => {
-    return s["Location"].includes(session["Location"][0]);
-  });
+  const sessionsHere = existingSessions.filter((s) => occupies(s, session, locationName));
   const concurrentSessions = sessionsHere.filter((s) => {
     const sStart = new Date(s["Start time"]);
     const sEnd = new Date(s["End time"]);

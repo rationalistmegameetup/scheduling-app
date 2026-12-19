@@ -16,6 +16,7 @@ import { Guest } from "@/db/guests";
 import { Location } from "@/db/locations";
 import { Session } from "@/db/sessions";
 import { CONSTS } from "@/utils/constants";
+import { locationsClash } from "@/utils/locations";
 
 export function AddSessionForm(props: {
   eventName: string;
@@ -222,7 +223,7 @@ function getAvailableStartTimes(
 ) {
   const locationSelected = !!location;
   const filteredSessions = locationSelected
-    ? sessions.filter((s) => s["Location name"].includes(location))
+    ? sessions.filter((s) => s["Location name"].some((n) => locationsClash(n, location)))
     : sessions;
   const sortedSessions = filteredSessions.sort(
     (a, b) =>
