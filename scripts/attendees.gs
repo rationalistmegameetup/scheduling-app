@@ -108,14 +108,18 @@ function attendeePeople_(registrations, purchases, behalf) {
     // earlier identical order counts once, as in the report).
     const solsticeTickets = [];
     const days = []; // one per Megameetup ticket: { day: 'full' | 'saturday' | 'sunday', buyer, order }
+    // Tickets on an order that repeats an earlier one exactly go only to
+    // registered people who'd otherwise have none; any left are a duplicate.
+    const repeatSolstice = [];
+    const repeatDays = [];
     buys.forEach((p) => {
       const seen = new Set();
       p.orders.forEach((o) => {
-        if (o.signature && seen.has(o.signature)) return;
+        const repeat = !!o.signature && seen.has(o.signature);
         seen.add(o.signature);
-        for (let i = 0; i < o.counts.S; i++) solsticeTickets.push({ buyer: p, order: o.number });
+        for (let i = 0; i < o.counts.S; i++) (repeat ? repeatSolstice : solsticeTickets).push({ buyer: p, order: o.number });
         ['full', 'saturday', 'sunday'].forEach((d) => {
-          for (let i = 0; i < ((o.days || {})[d] || 0); i++) days.push({ day: d, buyer: p, order: o.number });
+          for (let i = 0; i < ((o.days || {})[d] || 0); i++) (repeat ? repeatDays : days).push({ day: d, buyer: p, order: o.number });
         });
       });
       for (let i = 0; i < ((p.comped || {}).S || 0); i++) solsticeTickets.push({ buyer: p, order: 'comped' });
@@ -124,17 +128,15 @@ function attendeePeople_(registrations, purchases, behalf) {
     const dayRank = (t) => ['full', 'saturday', 'sunday'].indexOf(t.day);
     days.sort((a, b) => dayRank(a) - dayRank(b));
 
-    // The people we know by name: registrants and the plus-ones they named, or
-    // if nobody in the party registered, the buyers.
-    const people = regs.length
-      ? regs.flatMap((r) => {
-          const kinds = kindsInParty_(r, regs);
-          const me = { name: r.name, email: r.email, wantS: kinds.has('S'), wantM: kinds.has('D') };
-          const guest = plusOne_(r, regs);
-          return guest ? [me, { name: guest, email: '', wantS: r.kinds.has('S'), wantM: r.kinds.has('D') }] : [me];
-        })
-      : buys.filter((p) => p.names.size)
-          .map((p) => ({ name: Array.from(p.names)[0], email: p.email, wantS: false, wantM: false }));
+    // The people we know by name: registrants and the plus-ones they named,
+    // then buyers who didn't register (they come last for tickets).
+    const people = regs.flatMap((r) => {
+      const kinds = kindsInParty_(r, regs);
+      const me = { name: r.name, email: r.email, wantS: kinds.has('S'), wantM: kinds.has('D') };
+      const guest = plusOne_(r, regs);
+      return guest ? [me, { name: guest, email: '', wantS: r.kinds.has('S'), wantM: r.kinds.has('D') }] : [me];
+    }).concat(buys.filter((p) => p.names.size && !registrations.has(p.email))
+      .map((p) => ({ name: Array.from(p.names)[0], email: p.email, wantS: false, wantM: false })));
 
     // Hand out tickets: first to people who registered for that event, then to anyone else.
     people.filter((p) => p.wantS).concat(people.filter((p) => !p.wantS)).forEach((p) => {
@@ -142,6 +144,12 @@ function attendeePeople_(registrations, purchases, behalf) {
     });
     people.filter((p) => p.wantM).concat(people.filter((p) => !p.wantM)).forEach((p) => {
       if (days.length) p.day = days.shift().day;
+    });
+    people.filter((p) => p.wantS && !p.solstice).forEach((p) => {
+      if (repeatSolstice.length) { p.solstice = true; repeatSolstice.shift(); }
+    });
+    people.filter((p) => p.wantM && !p.day).forEach((p) => {
+      if (repeatDays.length) p.day = repeatDays.shift().day;
     });
 
     people.forEach((p) => {

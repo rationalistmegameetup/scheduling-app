@@ -495,6 +495,7 @@ function compare_(registrations, purchases, behalf) {
       ]);
     };
 
+    let allTicketsUsed = false;
     if (!regs.length) {
       buys.forEach((p) => {
         // Registration no longer matters for people who bought tickets.
@@ -516,21 +517,29 @@ function compare_(registrations, purchases, behalf) {
       const people = (k) => regs.reduce((n, r) =>
         n + (kindsInParty_(r, regs).has(k) ? 1 : 0) + (r.kinds.has(k) && plusOne_(r, regs) ? 1 : 0), 0);
       const plusOnes = regs.map((r) => plusOne_(r, regs)).filter(Boolean);
+      // Buyers in the party who didn't register (registration no longer matters
+      // for them) are taken to use one ticket of each kind they bought.
+      const unregisteredBuyers = (k) =>
+        buys.filter((p) => p.email && !registrations.has(p.email) && countsWithoutDuplicates_(p)[k] > 0).length;
       // Overnight registration has closed, so whether people ticked a room on the
       // form no longer matters: only Solstice and day events are compared.
+      allTicketsUsed = counts.O === dedupedCounts.O;
       ['S', 'D'].forEach((k) => {
         const want = people(k);
-        const have = dedupedCounts[k];
+        const room = want + unregisteredBuyers(k); // people who can use a ticket
+        if (counts[k] > room) allTicketsUsed = false;
         if (want && !counts[k]) {
           add('Registered for ' + KIND_LABELS[k] + ' but didn\'t buy it', want > 1 ? want + ' people registered' : '');
         } else if (!want && counts[k]) {
           // A registrant who bought Solstice but didn't tick it on the form needs
-          // nothing done, so that alone isn't reported.
-          if (k !== 'S') add('Bought ' + KIND_LABELS[k] + ' but didn\'t register for it', '');
-        } else if (have < want) {
+          // nothing done, so that alone isn't reported; nor is a buyer's own ticket.
+          if (k !== 'S' && dedupedCounts[k] > room) add('Bought ' + KIND_LABELS[k] + ' but didn\'t register for it', '');
+        } else if (counts[k] < want) {
+          // All orders count here, repeats included: a repeat order may be for someone.
           add('Fewer ' + KIND_LABELS[k] + ' tickets than registered people',
-            have + ' bought; ' + want + ' registered' + (plusOnes.length ? ' (incl. ' + plusOnes.join(', ') + ')' : '') + '.');
-        } else if (k !== 'O' && have > want) {
+            counts[k] + ' bought; ' + want + ' registered' + (plusOnes.length ? ' (incl. ' + plusOnes.join(', ') + ')' : '') + '.');
+        } else if (dedupedCounts[k] > room) {
+          const have = dedupedCounts[k];
           add('More ' + KIND_LABELS[k] + ' tickets than registered people',
             have + ' tickets; ' + want + (want > 1 ? ' people' : ' person') + ' on the form' +
             (plusOnes.length ? ' (incl. ' + plusOnes.join(', ') + ')' : '') +
@@ -538,14 +547,16 @@ function compare_(registrations, purchases, behalf) {
         }
       });
     }
-    buys.forEach((p) => commonOrderIssues_(p).forEach((d) => add(d[0], d[1], regs.length ? null : p)));
+    buys.forEach((p) => commonOrderIssues_(p).forEach((d) => {
+      // A repeat order isn't suspicious when the party has a use for every ticket.
+      if (d[0] === 'Possible duplicate order' && regs.length && allTicketsUsed) return;
+      add(d[0], d[1], regs.length ? null : p);
+    }));
   });
 
   return rows;
 }
 
-// Ticket counts leaving out orders that repeat an earlier order exactly, so a
-// double purchase is reported once (as a duplicate), not also as extra tickets.
 // The plus-one a registrant named on the form, unless that person also
 // registered themself in the same party (then they'd be counted twice).
 function plusOne_(r, partyRegs) {
@@ -564,6 +575,8 @@ function kindsInParty_(o, partyRegs) {
   return kinds;
 }
 
+// Ticket counts leaving out orders that repeat an earlier order exactly, so a
+// double purchase is reported once (as a duplicate), not also as extra tickets.
 function countsWithoutDuplicates_(p) {
   const counts = { S: 0, D: 0, O: 0 };
   const seen = new Set();

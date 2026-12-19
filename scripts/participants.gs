@@ -84,18 +84,23 @@ function participantRows_() {
   parties_(registrations, purchases, behalf).forEach((emails) => {
     const regs = emails.map((e) => registrations.get(e)).filter(Boolean);
     const buys = emails.map((e) => purchases.get(e)).filter(Boolean);
+    // Tickets on an order repeating an earlier one exactly (repeatD, repeatO) go
+    // only to registered people who'd otherwise have none.
     let dLeft = 0;
     let oLeft = 0;
+    let repeatD = 0;
+    let repeatO = 0;
     buys.forEach((p) => {
       const c = countsWithoutDuplicates_(p);
       dLeft += c.D;
       oLeft += c.O;
+      repeatD += p.counts.D - c.D;
+      repeatO += p.counts.O - c.O;
     });
 
-    // Known people: registrants and the plus-ones they named, or, if nobody in
-    // this group registered, the buyers.
-    const people = regs.length
-      ? regs.flatMap((r) => {
+    // Known people: registrants and the plus-ones they named, then buyers who
+    // didn't register (they come last for tickets).
+    const people = regs.flatMap((r) => {
           const me = {
             name: r.name, email: r.email,
             wantD: kindsInParty_(r, regs).has('D'), wantO: kindsInParty_(r, regs).has('O'),
@@ -108,12 +113,12 @@ function participantRows_() {
           };
           return [me, guest];
         })
-      : buys
-          .filter((p) => p.names.size || p.email)
+      .concat(buys
+          .filter((p) => (p.names.size || p.email) && !registrations.has(p.email))
           .map((p) => ({
             name: Array.from(p.names)[0] || p.email, email: p.email, wantD: false, wantO: false,
             answers: PARTICIPANT_QUESTIONS.map(() => NOT_REGISTERED),
-          }));
+          })));
 
     // Hand out tickets: first to people who registered for that thing, then to
     // the others (a room goes to someone with a day ticket before anyone else).
@@ -124,6 +129,12 @@ function participantRows_() {
       .concat(people.filter((p) => !p.wantO && p.hasD), people.filter((p) => !p.wantO && !p.hasD));
     roomOrder.forEach((p) => {
       if (oLeft > 0) { p.hasO = true; oLeft--; }
+    });
+    people.filter((p) => p.wantD && !p.hasD).forEach((p) => {
+      if (repeatD > 0) { p.hasD = true; repeatD--; }
+    });
+    people.filter((p) => p.wantO && !p.hasO).forEach((p) => {
+      if (repeatO > 0) { p.hasO = true; repeatO--; }
     });
 
     people.forEach((p) => {
