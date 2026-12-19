@@ -120,6 +120,8 @@ function attendeePeople_(registrations, purchases, behalf) {
       });
       for (let i = 0; i < ((p.comped || {}).S || 0); i++) solsticeTickets.push({ buyer: p, order: 'comped' });
       for (let i = 0; i < ((p.comped || {}).D || 0); i++) days.push({ day: 'full', buyer: p, order: 'comped' });
+      for (let i = 0; i < ((p.given || {}).S || 0); i++) solsticeTickets.push({ buyer: p, order: 'given' });
+      for (let i = 0; i < ((p.given || {}).D || 0); i++) days.push({ day: 'full', buyer: p, order: 'given' });
     });
     const dayRank = (t) => ['full', 'saturday', 'sunday'].indexOf(t.day);
     days.sort((a, b) => dayRank(a) - dayRank(b));
@@ -246,16 +248,16 @@ function unknownAttendeeRows_(registrations, purchases, behalf) {
   return attendeePeople_(registrations, purchases, behalf).unknown.map((u) => {
     const buyers = Array.from(new Set(u.tickets.map((t) => t.buyer)));
     const what = u.tickets.map((t) => t.kind + ' ticket' +
-      (t.order === 'comped' ? ' (comped to ' : ' (bought by ') +
+      (t.order === 'comped' ? ' (comped to ' : t.order === 'given' ? ' (given to ' : ' (bought by ') +
       [buyerName(t.buyer), t.buyer.email].filter(Boolean).join(', ') +
-      (t.order === 'comped' ? ')' : ' in ' + t.order + ')'));
+      (t.order === 'comped' || t.order === 'given' ? ')' : ' in ' + t.order + ')'));
     return [
       'Attendee not known by name', '',
       buyers.map(buyerName).filter(Boolean).join(', '),
       buyers.map((b) => b.email).filter(Boolean).join(', '),
       '',
       describeAttendance_(u.day, u.solstice),
-      Array.from(new Set(u.tickets.map((t) => t.order).filter((o) => o !== 'comped'))).join(', '),
+      Array.from(new Set(u.tickets.map((t) => t.order).filter((o) => o !== 'comped' && o !== 'given'))).join(', '),
       what.join('; ') + '. Nobody registered on the form or named as a plus-one holds ' +
         (u.tickets.length > 1 ? 'these tickets.' : 'this ticket.'),
     ];
