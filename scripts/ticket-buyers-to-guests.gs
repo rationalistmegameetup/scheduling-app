@@ -7,7 +7,8 @@
  * who isn't registered is added if one of their party's day tickets is left
  * for them (so someone who only bought tickets for others isn't added).
  * Guests already in Airtable with that email are left alone, so a name fixed
- * by hand there stays fixed.
+ * by hand there stays fixed. When it adds anyone, it has the schedule site
+ * refresh its cache so they show up right away.
  *
  * Needs ticket-discrepancy-report.gs, attendees.gs and
  * registration-form-to-airtable.gs in the same project, and the AIRTABLE_TOKEN
@@ -40,9 +41,28 @@ function syncTicketBuyersToGuests() {
   const guests = toAdd
     .filter((p) => !seen.has(p.email) && seen.add(p.email))
     .map((p) => ({ Name: p.name, Email: p.email }));
-  if (guests.length) upsertBatches(guests, ['Email']);
+  if (guests.length) {
+    upsertBatches(guests, ['Email']);
+    refreshScheduleCache_();
+  }
   Logger.log('Added ' + guests.length + ' ticket holders to Guests' +
     (guests.length ? ': ' + guests.map((g) => g.Name + ' <' + g.Email + '>').join(', ') : ''));
+}
+
+// Has the schedule site reload Airtable now instead of within its cache time.
+// The site allows one refresh a minute; if one just happened (perhaps before
+// our change), wait it out and ask again.
+function refreshScheduleCache_() {
+  const url = 'https://schedule.rationalistmegameetup.com/api/refresh-cache';
+  let res = UrlFetchApp.fetch(url, { method: 'post', muteHttpExceptions: true });
+  if (res.getResponseCode() === 429) {
+    const wait = Number((res.getContentText().match(/(\d+) seconds/) || [])[1]) || 60;
+    Utilities.sleep(Math.min(wait + 2, 65) * 1000);
+    res = UrlFetchApp.fetch(url, { method: 'post', muteHttpExceptions: true });
+  }
+  if (res.getResponseCode() >= 300) {
+    Logger.log('Could not refresh the schedule cache (' + res.getResponseCode() + '): ' + res.getContentText());
+  }
 }
 
 // Lower-cased emails of everyone already in Guests.
