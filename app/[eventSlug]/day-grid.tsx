@@ -39,10 +39,16 @@ export function DayGrid(props: {
   const scrollableDivRef = useRef<HTMLDivElement>(null);
   const [scrolledToRightEnd, setScrolledToRightEnd] = useState(false);
   const [scrolledToLeftEnd, setScrolledToLeftEnd] = useState(true);
-  // Now that the festival is over, show entire schedule by default
-  const [expanded, setExpanded] = useState(true);
-  // Or use this to hide dates that have already ended
-  // const [expanded, setExpanded] = useState(end >= new Date());
+  // Days that are over start collapsed: over means past the end of the day's
+  // time range or the midnight after it (in the event's time zone), whichever is later.
+  const [expanded, setExpanded] = useState(() => {
+    const midnightAfter = DateTime.fromISO(day.Start)
+      .setZone(CONSTS.TIME_ZONE)
+      .startOf("day")
+      .plus({ days: 1 })
+      .toMillis();
+    return Date.now() < Math.max(end.getTime(), midnightAfter);
+  });
   useSafeLayoutEffect(() => {
     const handleScroll = () => {
       if (scrollableDivRef.current) {
