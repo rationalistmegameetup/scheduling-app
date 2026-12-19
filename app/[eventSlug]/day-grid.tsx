@@ -4,7 +4,7 @@ import clsx from "clsx";
 import { useSearchParams } from "next/navigation";
 import { getNumHalfHours, getPercentThroughDay } from "@/utils/utils";
 import { useSafeLayoutEffect } from "@/utils/hooks";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import { Tooltip } from "./tooltip";
 import { DateTime } from "luxon";
@@ -151,7 +151,7 @@ export function DayGrid(props: {
                 `grid-cols-[repeat(${numLocations},minmax(120px,2fr))]`
               )}
             >
-              {/* <NowBar start={start} end={end} /> */}
+              <NowBar start={start} end={end} />
               {includedLocations.map((location) => {
                 if (!location) {
                   return null;
@@ -246,13 +246,22 @@ function TimestampCol(props: { start: Date; end: Date }) {
   );
 }
 
+// A line across the day at the current time, kept up to date. Drawn only in
+// the browser, so the server's clock can't disagree with it.
 function NowBar(props: { start: Date; end: Date }) {
   const { start, end } = props;
-  const percentThroughDay = getPercentThroughDay(new Date(), start, end);
+  const [now, setNow] = useState<Date | null>(null);
+  useEffect(() => {
+    setNow(new Date());
+    const timer = setInterval(() => setNow(new Date()), 30 * 1000);
+    return () => clearInterval(timer);
+  }, []);
+  if (!now) return null;
+  const percentThroughDay = getPercentThroughDay(now, start, end);
   if (percentThroughDay < 100 && percentThroughDay > 0) {
     return (
       <div
-        className="bg-transparent w-full absolute flex flex-col justify-end border-none z-10"
+        className="bg-transparent w-full absolute flex flex-col justify-end border-none z-20 pointer-events-none"
         style={{ top: `${percentThroughDay}%` }}
       >
         <div className="w-full h-[1.5px] bg-rose-600" />
