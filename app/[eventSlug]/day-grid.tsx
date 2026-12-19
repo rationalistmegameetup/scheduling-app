@@ -13,6 +13,7 @@ import { Guest } from "@/db/guests";
 import { RSVP } from "@/db/rsvps";
 import { Location } from "@/db/locations";
 import { CONSTS } from "@/utils/constants";
+import { locationsClash } from "@/utils/locations";
 
 export function DayGrid(props: {
   eventName: string;
@@ -151,6 +152,11 @@ export function DayGrid(props: {
                     key={location.Name}
                     sessions={day.Sessions.filter((session) =>
                       session["Location name"].includes(location.Name)
+                    )}
+                    blockers={day.Sessions.filter(
+                      (session) =>
+                        !session["Location name"].includes(location.Name) &&
+                        session["Location name"].some((n) => locationsClash(n, location.Name))
                     )}
                     guests={guests}
                     rsvps={rsvps}

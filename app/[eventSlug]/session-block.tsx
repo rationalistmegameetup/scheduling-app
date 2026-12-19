@@ -23,8 +23,9 @@ export function SessionBlock(props: {
   day: Day;
   guests: Guest[];
   rsvpsForEvent: RSVP[];
+  blocked?: boolean; // taken up by a session elsewhere, e.g. the whole room
 }) {
-  const { eventName, session, location, day, guests, rsvpsForEvent } = props;
+  const { eventName, session, location, day, guests, rsvpsForEvent, blocked } = props;
   const startTime = new Date(session["Start time"]).getTime();
   const endTime = new Date(session["End time"]).getTime();
   const sessionLength = endTime - startTime;
@@ -32,6 +33,7 @@ export function SessionBlock(props: {
   const isBlank = !session.Title;
   const isBookable =
     !!isBlank &&
+    !blocked &&
     !!location.Bookable &&
     startTime > new Date().getTime() &&
     startTime >= new Date(day["Start bookings"]).getTime() &&

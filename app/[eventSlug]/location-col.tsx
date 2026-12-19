@@ -14,8 +14,17 @@ export function LocationCol(props: {
   day: Day;
   guests: Guest[];
   rsvps: RSVP[];
+  // Sessions elsewhere that rule out booking here (e.g. the whole room, for a table).
+  blockers?: Session[];
 }) {
-  const { eventName, sessions, location, day, guests, rsvps } = props;
+  const { eventName, sessions, location, day, guests, rsvps, blockers = [] } = props;
+  const blocked = (session: Session) => {
+    const start = new Date(session["Start time"]).getTime();
+    const end = new Date(session["End time"]).getTime();
+    return blockers.some(
+      (b) => new Date(b["Start time"]).getTime() < end && new Date(b["End time"]).getTime() > start
+    );
+  };
   const sessionsWithBlanks = insertBlankSessions(
     sessions,
     new Date(day.Start),
@@ -43,6 +52,7 @@ export function LocationCol(props: {
               location={location}
               guests={guests}
               rsvpsForEvent={filteredRSVPs}
+              blocked={!session.Title && blocked(session)}
             />
           );
         })}
