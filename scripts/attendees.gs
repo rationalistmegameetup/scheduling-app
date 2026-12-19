@@ -76,11 +76,13 @@ function logAttendeeEmails_(keep, description) {
   applyCancellations_(registrations, purchases, removeCanceledKinds_(registrations, canceled.byEmail));
 
   const people = attendeePeople_(registrations, purchases, behalf).people.filter(keep);
-  const emails = Array.from(new Set(people.map((p) => p.email).filter(Boolean))).sort();
-  const noEmail = people.filter((p) => !p.email).map((p) => p.name);
+  // Placeholder addresses (…@unknown.invalid) can't receive mail.
+  const realEmail = (p) => (p.email && !/@unknown\.invalid$/i.test(p.email) ? p.email : '');
+  const emails = Array.from(new Set(people.map(realEmail).filter(Boolean))).sort();
+  const noEmail = people.filter((p) => !realEmail(p)).map((p) => p.name);
   Logger.log(people.length + ' people ' + description + '; ' + emails.length + ' email addresses:');
   Logger.log(emails.join(', '));
-  if (noEmail.length) Logger.log('No email address (named on someone else\'s form): ' + noEmail.join(', '));
+  if (noEmail.length) Logger.log('No email address: ' + noEmail.join(', '));
 }
 
 /**
